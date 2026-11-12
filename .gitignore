@@ -1,0 +1,8 @@
+# Cartelle generate da colcon nella root del workspace
+/build/
+/install/
+/log/
+
+# File generati da Python
+__pycache__/
+*.pyc
