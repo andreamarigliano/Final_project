@@ -59,6 +59,42 @@
             <diffuse>0.22 0.40 0.55 1</diffuse>
           </material>
         </visual>
+
+         <visual name="dock_marker_white_border">
+          <pose>-0.702 0 -0.06 1.57079632679 0 -1.57079632679</pose>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>0.32 0.32</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <emissive>1 1 1 1</emissive>
+          </material>
+        </visual>
+
+        <visual name="dock_marker_texture">
+          <pose>-0.704 0 -0.06 1.57079632679 0 -1.57079632679</pose>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>0.24 0.24</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>model://dock_aruco/materials/textures/aruco-7.png</albedo_map>
+                <roughness>1.0</roughness>
+                <metalness>0.0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
       </link>
     </model>
 

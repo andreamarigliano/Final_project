@@ -3,10 +3,11 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 def generate_launch_description():
     description_dir = Path(
@@ -40,10 +41,17 @@ def generate_launch_description():
             '/model/library_mobile/tf'
             '@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V',
             '/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock',
+            '/model/library_mobile/dock_camera/image'
+            '@sensor_msgs/msg/Image[ignition.msgs.Image',
+            '/model/library_mobile/dock_camera/camera_info'
+            '@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
         ],
         
         remappings=[
             ('/model/library_mobile/tf', '/tf'),
+            ('/model/library_mobile/cmd_vel', '/cmd_vel'),
+            ('/model/library_mobile/dock_camera/image', '/dock_camera/image_raw'),
+            ('/model/library_mobile/dock_camera/camera_info', '/dock_camera/camera_info'),
         ],
         output='screen',
     )
@@ -111,11 +119,41 @@ def generate_launch_description():
         output='screen',
     )
 
+    nav2_share = Path(get_package_share_directory('nav2_bringup'))
+    navigation_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(nav2_share / 'launch' / 'navigation_launch.py')
+        ),
+        condition=IfCondition(LaunchConfiguration('navigation')),
+        launch_arguments={
+            'use_sim_time': 'true',
+            'autostart': 'true',
+            'params_file': str(bringup_dir / 'config' / 'nav2_params.yaml'),
+        }.items(),
+    )
+
+    dock_vision = Node(
+        package='sample_library_bringup',
+        executable='dock_marker_pose.py',
+        condition=IfCondition(LaunchConfiguration('dock_vision')),
+        output='screen',
+    )
+
     return LaunchDescription([
         DeclareLaunchArgument(
             'bridge_package',
             default_value='ros_gz_bridge',
             description='Package ROS 2 che fornisce parameter_bridge',
+        ),
+        DeclareLaunchArgument(
+            'navigation',
+            default_value='false',
+            description='Avvia la navigazione autonoma con Nav2',
+        ),
+        DeclareLaunchArgument(
+            'dock_vision',
+            default_value='false',
+            description='Avvia il rilevamento ArUco per il docking',
         ),
         gazebo,
         bridge,
@@ -123,4 +161,6 @@ def generate_launch_description():
         map_server,
         amcl,
         localization_manager,
+        navigation_launch,
+        dock_vision,
     ])
