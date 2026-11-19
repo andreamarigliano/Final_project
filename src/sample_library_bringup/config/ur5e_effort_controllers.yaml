@@ -1,0 +1,25 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 1000
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    arm_effort_controller:
+      type: sample_library_arm_controller/GravityHoldController
+
+arm_effort_controller:
+  ros__parameters:
+    description_file: /tmp/library_ur5e_effort.urdf
+    root_link: base_link
+    tip_link: tool0
+
+    test_motion: true
+    cartesian_test: true
+    cartesian_delta: [0.0, 0.0, 0.05]
+    home_positions: [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]
+
+    kp: [36.0, 36.0, 36.0, 25.0, 25.0, 16.0]
+    kd: [12.0, 12.0, 12.0, 10.0, 10.0, 8.0]
+    torque_limits: [100.0, 100.0, 80.0, 20.0, 20.0, 20.0]

@@ -22,7 +22,7 @@ def generate_launch_description():
         resource_path += os.pathsep + existing_path
 
     gazebo = ExecuteProcess(
-        cmd=['ign', 'gazebo', '-r', str(world)],
+        cmd=['ign', 'gazebo', '-r', LaunchConfiguration('world_file')],
         additional_env={'IGN_GAZEBO_RESOURCE_PATH': resource_path},
         output='screen',
     )
@@ -56,6 +56,26 @@ def generate_launch_description():
         output='screen',
     )
 
+    grasp_bridge = Node(
+        package=LaunchConfiguration('bridge_package'),
+        executable='parameter_bridge',
+        name='grasp_camera_bridge',
+        arguments=[
+            '/grasp_camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image',
+            '/grasp_camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
+        ],
+        condition=IfCondition(LaunchConfiguration('grasp_vision')),
+        output='screen',
+    )
+
+    sample_pose = Node(
+        package='sample_library_bringup',
+        executable='sample_pose.py',
+        parameters=[{'world_file': LaunchConfiguration('world_file')}],
+        condition=IfCondition(LaunchConfiguration('grasp_vision')),
+        output='screen',
+    )
+
     lidar_tf = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
@@ -71,6 +91,19 @@ def generate_launch_description():
             '--child-frame-id', 'library_mobile/base_link/lidar',
         ],
         output='screen',
+    )
+
+    # The diff-drive TF is planar; the physical chassis origin is 0.16 m higher.
+    # Tray floor center: +0.075 m; half thickness: +0.005 m.
+    tray_tf = Node(
+        package='tf2_ros', executable='static_transform_publisher',
+        name='library_mobile_tray_tf',
+        arguments=[
+            '--x', '0', '--y', '0', '--z', '0.240',
+            '--roll', '0', '--pitch', '0', '--yaw', '0',
+            '--frame-id', 'library_mobile/base_link',
+            '--child-frame-id', 'library_mobile/tray_surface',
+        ], output='screen',
     )
 
     bringup_dir = Path(
@@ -139,7 +172,21 @@ def generate_launch_description():
         output='screen',
     )
 
+    arm_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(bringup_dir / 'launch' / 'ur5e_arm.launch.py')
+        ),
+        condition=IfCondition(LaunchConfiguration('arm')),
+    )
+
     return LaunchDescription([
+        DeclareLaunchArgument('arm', default_value='false'),
+        arm_launch,
+        DeclareLaunchArgument(
+            'world_file',
+            default_value=str(world),
+            description='Gazebo world file',
+        ),
         DeclareLaunchArgument(
             'bridge_package',
             default_value='ros_gz_bridge',
@@ -155,9 +202,13 @@ def generate_launch_description():
             default_value='false',
             description='Avvia il rilevamento ArUco per il docking',
         ),
+        DeclareLaunchArgument('grasp_vision', default_value='false'),
         gazebo,
         bridge,
+        grasp_bridge,
+        sample_pose,
         lidar_tf,
+        tray_tf,
         map_server,
         amcl,
         localization_manager,

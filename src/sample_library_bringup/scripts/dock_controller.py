@@ -5,12 +5,22 @@ import time
 import rclpy
 from geometry_msgs.msg import PoseStamped, Twist
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
 
 
 class DockController(Node):
     def __init__(self):
-        super().__init__("dock_controller")
+        super().__init__(
+            "dock_controller", parameter_overrides=[Parameter("use_sim_time", value=True)]
+        )
+        self.pre_dock_standoff = self.declare_parameter("pre_dock_standoff", 0.0).value
+        if not 0 <= self.pre_dock_standoff <= 0.10:
+            raise ValueError("Distanza aggiuntiva di pre-docking fuori intervallo")
+        self.position_tolerance = self.declare_parameter("position_tolerance", 0.03).value
+        self.yaw_tolerance = math.radians(self.declare_parameter("yaw_tolerance_deg", 3.0).value)
+        if not (0 < self.position_tolerance <= 0.05 and 0 < self.yaw_tolerance <= math.radians(5)):
+            raise ValueError("Tolleranze di docking fuori intervallo")
         self.publisher = self.create_publisher(Twist, "/cmd_vel", 10)
         self.create_subscription(
             PoseStamped, "/dock_marker/goal_pose", self.on_goal, 1
@@ -58,30 +68,60 @@ class DockController(Node):
         self.last_received = time.monotonic()
 
     def run(self):
-        deadline = time.monotonic() + 35.0
+        started = time.monotonic()
+        sim_start = None
         next_log = 0.0
+        stable_since = None
+        waiting_for_vision = False
 
-        while rclpy.ok() and time.monotonic() < deadline:
+        while rclpy.ok() and time.monotonic() - started < 180.0:
             rclpy.spin_once(self, timeout_sec=0.05)
             now = time.monotonic()
             if self.goal is None or self.marker_bearing is None:
+                if now - started >= 35.0:
+                    return "Arresto: tempo massimo raggiunto senza pose visive."
                 continue
-            if (
-                now - self.last_received > 0.40
-                or now - self.last_marker_received > 0.40
-            ):
-                return "Arresto: posa del tag non aggiornata."
+            sim_now = self.get_clock().now().nanoseconds
+            if sim_now == 0:
+                self.publisher.publish(Twist())
+                continue
+            if sim_start is None:
+                sim_start = sim_now
+            elif sim_now < sim_start or sim_now - sim_start >= 45_000_000_000:
+                return "Arresto: clock simulato azzerato o limite di 45 s simulati raggiunto."
+
+            goal_age = now - self.last_received
+            marker_age = now - self.last_marker_received
+            if goal_age > 0.40 or marker_age > 0.40:
+                stable_since = None
+                self.publisher.publish(Twist())
+                if not waiting_for_vision:
+                    waiting_for_vision = True
+                    self.get_logger().warn("Visione interrotta: mobile fermo, attendo nuove pose.")
+                if max(goal_age, marker_age) > 6.0:
+                    return (
+                        "Arresto: posa visiva non aggiornata | "
+                        f"goal {goal_age:.2f} s | tag {marker_age:.2f} s"
+                    )
+                continue
+            if waiting_for_vision:
+                waiting_for_vision = False
+                self.get_logger().info("Nuove pose visive ricevute: riprendo il docking.")
             if self.publisher.get_subscription_count() == 0:
                 continue
 
             x, y, yaw = self.goal
+            x -= self.pre_dock_standoff * math.cos(yaw)
+            y -= self.pre_dock_standoff * math.sin(yaw)
             distance = math.hypot(x, y)
+            if distance > self.position_tolerance or abs(yaw) > self.yaw_tolerance:
+                stable_since = None
             bearing = math.atan2(y, x)
 
-            # Mantieni l'allineamento finale finché l'errore resta piccolo.
-            if distance <= 0.03:
+            # Termina la correzione angolare prima di recuperare la posizione.
+            if distance <= self.position_tolerance:
                 self.aligning = True
-            elif distance > 0.05:
+            elif distance > self.position_tolerance + 0.02 or abs(yaw) <= self.yaw_tolerance:
                 self.aligning = False
 
             marker_angle = abs(self.marker_bearing)
@@ -94,11 +134,20 @@ class DockController(Node):
             if self.recentering:
                 angular = self.marker_bearing
             elif self.aligning:
-                if distance <= 0.03 and abs(yaw) <= math.radians(3.0):
-                    return (
-                        f"Docking completato | errore {distance:.3f} m | "
-                        f"yaw {math.degrees(yaw):+.2f} deg"
-                    )
+                if distance <= self.position_tolerance and abs(yaw) <= self.yaw_tolerance:
+                    self.publisher.publish(Twist())
+                    if stable_since is None:
+                        stable_since = now
+                        self.get_logger().info(
+                            f"Verifica stabilità: fermo entro {100*self.position_tolerance:g} cm e {math.degrees(self.yaw_tolerance):g}°."
+                        )
+                    if now - stable_since >= 1.0:
+                        return (
+                            f"Docking completato | errore {distance:.3f} m | "
+                            f"yaw {math.degrees(yaw):+.2f} deg | "
+                            "stabile per 1.0 s"
+                        )
+                    continue
                 angular = yaw
             else:
                 angular = 1.4 * bearing
@@ -120,7 +169,7 @@ class DockController(Node):
                     f"yaw {math.degrees(yaw):+.2f} deg"
                 )
 
-        return "Arresto: tempo massimo raggiunto."
+        return "Arresto: limite complessivo di 180 s reali raggiunto."
 
 
 

@@ -1,0 +1,8 @@
+<library path="sample_library_arm_controller">
+  <class
+    name="sample_library_arm_controller/GravityHoldController"
+    type="sample_library_arm_controller::GravityHoldController"
+    base_class_type="controller_interface::ControllerInterface">
+    <description>Gravity compensation and joint PD hold.</description>
+  </class>
+</library>

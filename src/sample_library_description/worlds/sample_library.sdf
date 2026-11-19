@@ -1,39 +1,33 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <sdf version="1.8">
   <world name="sample_library">
-
-    <plugin filename="libignition-gazebo-physics-system.so"
-            name="ignition::gazebo::systems::Physics"/>
-
-    <plugin filename="libignition-gazebo-user-commands-system.so"
-            name="ignition::gazebo::systems::UserCommands"/>
-
-    <plugin filename="libignition-gazebo-scene-broadcaster-system.so"
-            name="ignition::gazebo::systems::SceneBroadcaster"/>
-
-    <plugin filename="libignition-gazebo-sensors-system.so"
-            name="ignition::gazebo::systems::Sensors">
+    <plugin filename="libignition-gazebo-physics-system.so" name="ignition::gazebo::systems::Physics" />
+    <plugin filename="libignition-gazebo-user-commands-system.so" name="ignition::gazebo::systems::UserCommands" />
+    <plugin filename="libignition-gazebo-scene-broadcaster-system.so" name="ignition::gazebo::systems::SceneBroadcaster" />
+    <plugin filename="libignition-gazebo-sensors-system.so" name="ignition::gazebo::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
-
     <light name="ceiling_light" type="directional">
       <pose>0 0 5 0 0 0</pose>
       <diffuse>0.9 0.9 0.9 1</diffuse>
       <direction>-0.3 0.2 -1</direction>
     </light>
-
     <model name="floor">
       <static>true</static>
       <pose>0 0 -0.05 0 0 0</pose>
       <link name="floor_link">
         <collision name="floor_collision">
           <geometry>
-            <box><size>8 6 0.1</size></box>
+            <box>
+              <size>8 6 0.1</size>
+            </box>
           </geometry>
         </collision>
         <visual name="floor_visual">
           <geometry>
-            <box><size>8 6 0.1</size></box>
+            <box>
+              <size>8 6 0.1</size>
+            </box>
           </geometry>
           <material>
             <diffuse>0.65 0.68 0.72 1</diffuse>
@@ -41,26 +35,28 @@
         </visual>
       </link>
     </model>
-
     <model name="workbench">
       <static>true</static>
       <pose>2 0 0.4 0 0 0</pose>
       <link name="bench_link">
         <collision name="bench_collision">
           <geometry>
-            <box><size>1.4 0.8 0.8</size></box>
+            <box>
+              <size>1.4 0.8 0.8</size>
+            </box>
           </geometry>
         </collision>
         <visual name="bench_visual">
           <geometry>
-            <box><size>1.4 0.8 0.8</size></box>
+            <box>
+              <size>1.4 0.8 0.8</size>
+            </box>
           </geometry>
           <material>
             <diffuse>0.22 0.40 0.55 1</diffuse>
           </material>
         </visual>
-
-         <visual name="dock_marker_white_border">
+        <visual name="dock_marker_white_border">
           <pose>-0.702 0 -0.06 1.57079632679 0 -1.57079632679</pose>
           <geometry>
             <plane>
@@ -74,7 +70,6 @@
             <emissive>1 1 1 1</emissive>
           </material>
         </visual>
-
         <visual name="dock_marker_texture">
           <pose>-0.704 0 -0.06 1.57079632679 0 -1.57079632679</pose>
           <geometry>
@@ -97,11 +92,80 @@
         </visual>
       </link>
     </model>
-
     <include>
       <uri>model://library_mobile</uri>
       <pose>-2 0 0.01 0 0 0</pose>
     </include>
-
+    <model name="grasp_camera">
+      <static>true</static>
+      <pose>0.67 0 1.35 0 1.57079632679 0</pose>
+      <link name="camera_link">
+        <sensor name="grasp_camera" type="camera">
+          <always_on>false</always_on>
+          <update_rate>5</update_rate>
+          <topic>/grasp_camera/image_raw</topic>
+          <camera>
+            <horizontal_fov>0.72</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip><near>0.05</near><far>3.0</far></clip>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+    <model name="library_sample">
+      <!-- Start over the tray center. The sample settles onto the tray under gravity. -->
+      <pose>-2 0 0.282 0 0 0</pose>
+      <link name="sample">
+        <inertial>
+          <mass>0.04</mass>
+          <inertia>
+            <ixx>0.0000106667</ixx>
+            <iyy>0.0000173333</iyy>
+            <izz>0.0000173333</izz>
+          </inertia>
+        </inertial>
+        <collision name="sample_collision">
+          <geometry><box><size>0.06 0.04 0.04</size></box></geometry>
+          <surface>
+            <friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction>
+          </surface>
+        </collision>
+        <visual name="sample_visual">
+          <geometry><box><size>0.06 0.04 0.04</size></box></geometry>
+          <material>
+            <ambient>0.8 0.03 0.55 1</ambient>
+            <diffuse>0.95 0.03 0.65 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="ur5e_pedestal">
+      <static>true</static>
+      <pose>0.95 0.65 0.225 0 0 0</pose>
+      <link name="pedestal_link">
+        <collision name="pedestal_collision">
+          <geometry>
+            <box>
+              <size>0.30 0.30 0.45</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="pedestal_visual">
+          <geometry>
+            <box>
+              <size>0.30 0.30 0.45</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.35 0.35 0.38 1</ambient>
+            <diffuse>0.35 0.35 0.38 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
   </world>
 </sdf>

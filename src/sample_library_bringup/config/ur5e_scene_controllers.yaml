@@ -1,0 +1,58 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 1000
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    arm_effort_controller:
+      type: sample_library_arm_controller/GravityHoldController
+    sample_gripper_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+sample_gripper_controller:
+  ros__parameters:
+    joints: [sample_left_jaw_joint, sample_right_jaw_joint]
+    command_interfaces: [effort]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: false
+    gains:
+      sample_left_jaw_joint: {p: 120.0, i: 30.0, d: 1.1, i_clamp: 0.1}
+      sample_right_jaw_joint: {p: 120.0, i: 30.0, d: 1.1, i_clamp: 0.1}
+arm_effort_controller:
+  ros__parameters:
+    description_file: /tmp/library_ur5e_effort.urdf
+    root_link: base_link
+    tip_link: sample_gripper
+    test_motion: true
+    cartesian_test: false
+    cartesian_delta:
+    - 0.0
+    - 0.0
+    - 0.05
+    home_positions:
+    - 0.0
+    - -1.57
+    - 1.57
+    - -1.57
+    - -1.57
+    - 0.0
+    kp:
+    - 36.0
+    - 36.0
+    - 36.0
+    - 25.0
+    - 25.0
+    - 16.0
+    kd:
+    - 12.0
+    - 12.0
+    - 12.0
+    - 10.0
+    - 10.0
+    - 8.0
+    torque_limits:
+    - 100.0
+    - 100.0
+    - 80.0
+    - 20.0
+    - 20.0
+    - 20.0
