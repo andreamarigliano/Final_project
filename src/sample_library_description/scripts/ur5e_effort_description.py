@@ -18,6 +18,15 @@ JOINTS = (
     "wrist_3_joint",
 )
 
+HOME_INITIAL_POSITIONS = {
+    "shoulder_pan_joint": "0.0",
+    "shoulder_lift_joint": "-1.57079632679",
+    "elbow_joint": "1.57079632679",
+    "wrist_1_joint": "-1.57079632679",
+    "wrist_2_joint": "-1.57079632679",
+    "wrist_3_joint": "0.0",
+}
+
 
 def add_gripper_box(link, name, xyz, size):
     for kind in ("visual", "collision"):
@@ -119,11 +128,28 @@ def generate_description(controllers_file, *, gripper=False):
                 joint.remove(interface)
 
             ET.SubElement(joint, "command_interface", name="effort")
+
+            pos_interface = None
+            for state in joint.findall("state_interface"):
+                if state.get("name") == "position":
+                    pos_interface = state
+                    break
+            if pos_interface is None:
+                pos_interface = ET.SubElement(joint, "state_interface", name="position")
+            param = pos_interface.find("param[@name='initial_value']")
+            if param is None:
+                param = ET.SubElement(pos_interface, "param", name="initial_value")
+            param.text = HOME_INITIAL_POSITIONS.get(name, "0.0")
+
             modified.add(name)
 
     if modified != set(JOINTS):
         missing = sorted(set(JOINTS) - modified)
         raise RuntimeError(f"Missing ros2_control joints: {missing}")
+
+    for joint_name, pos in HOME_INITIAL_POSITIONS.items():
+        gz = ET.SubElement(root, "gazebo", reference=joint_name)
+        ET.SubElement(gz, "initial_position").text = pos
 
     if gripper:
         add_open_gripper(root)

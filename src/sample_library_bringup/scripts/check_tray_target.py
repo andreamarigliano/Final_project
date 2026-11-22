@@ -12,6 +12,7 @@ from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.parameter import Parameter
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener
@@ -103,15 +104,16 @@ class CheckTray(Node):
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.create_subscription(PoseStamped, '/dock_marker/pose', self.on_pose, 10)
-        self.create_subscription(Odometry, '/model/library_mobile/odometry', self.on_odom, 10)
+        self.create_subscription(Odometry, '/model/library_mobile/odometry', self.on_odom, qos_profile_sensor_data)
 
     def on_odom(self, msg):
         self.last_odom = time.monotonic()
         t = msg.twist.twist
         values = [t.linear.x, t.linear.y, t.angular.z]
+        self.odom_twist = values
         self.moving = (not all(math.isfinite(v) for v in values)
-                       or math.hypot(values[0], values[1]) > 0.005
-                       or abs(values[2]) > 0.01)
+                       or math.hypot(values[0], values[1]) > 0.015
+                       or abs(values[2]) > 0.03)
         if self.moving:
             self.samples.clear()
             self.seen.clear()

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
 #include <std_msgs/msg/empty.hpp>
 #include <realtime_tools/realtime_buffer.h>
 #include <realtime_tools/realtime_publisher.h>
@@ -166,7 +167,11 @@ public:
       [this, root](const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
         const auto & position = msg->pose.position;
         const auto & orientation = msg->pose.orientation;
-        if (!home_ready_.load() || msg->header.frame_id != root ||
+        if (!home_ready_.load()) {
+          RCLCPP_WARN(get_node()->get_logger(), "APPROACH REJECTED: arm not settled in HOME.");
+          return;
+        }
+        if (msg->header.frame_id != root ||
             !std::isfinite(position.x) || !std::isfinite(position.y) ||
             !std::isfinite(position.z) || orientation.x != 0.0 || orientation.y != 0.0 ||
             !std::isfinite(orientation.z) || !std::isfinite(orientation.w) ||
@@ -175,7 +180,10 @@ public:
           return;
         }
         const double age = (get_node()->now() - rclcpp::Time(msg->header.stamp)).seconds();
-        if (age < -0.1 || age > 0.75) {return;}
+        if (age < -0.1 || age > 0.75) {
+          RCLCPP_WARN(get_node()->get_logger(), "APPROACH REJECTED: target age %.3f s.", age);
+          return;
+        }
         bool expected = false;
         if (!busy_.compare_exchange_strong(expected, true)) {
           RCLCPP_WARN(get_node()->get_logger(), "Approach already accepted; restart for another trial.");
@@ -185,6 +193,8 @@ public:
           {position.x, position.y, position.z, 2.0 * std::atan2(orientation.z, orientation.w)});
         pending_.store(true);
       });
+    acceptance_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<std_msgs::msg::Bool>>(
+      get_node()->create_publisher<std_msgs::msg::Bool>("~/approach_accepted", 1));
     completion_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<std_msgs::msg::Bool>>(
       get_node()->create_publisher<std_msgs::msg::Bool>("~/approach_complete", 1));
     heartbeat_subscription_ = get_node()->create_subscription<std_msgs::msg::Empty>(
@@ -193,9 +203,24 @@ public:
     lift_subscription_ = get_node()->create_subscription<std_msgs::msg::Empty>(
       "~/lift_request", 1,
       [this](const std_msgs::msg::Empty::SharedPtr) {lift_pending_.store(true);});
+    deposit_subscription_ = get_node()->create_subscription<geometry_msgs::msg::PointStamped>(
+      "~/deposit_target", 1,
+      [this, root](const geometry_msgs::msg::PointStamped::SharedPtr msg) {
+        const auto & point = msg->point;
+        const double age = (get_node()->now() - rclcpp::Time(msg->header.stamp)).seconds();
+        if (msg->header.frame_id != root || age < -0.1 || age > 0.75 ||
+            !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+          return;
+        }
+        deposit_buffer_.writeFromNonRT({point.x, point.y, point.z});
+        deposit_pending_.store(true);
+      });
     abort_subscription_ = get_node()->create_subscription<std_msgs::msg::Empty>(
       "~/abort_approach", 1,
       [this](const std_msgs::msg::Empty::SharedPtr) {abort_.store(true);});
+    retreat_subscription_ = get_node()->create_subscription<std_msgs::msg::Empty>(
+      "~/retreat_request", 1,
+      [this](const std_msgs::msg::Empty::SharedPtr) {retreat_pending_.store(true);});
     return controller_interface::CallbackReturn::SUCCESS;
   }
 
@@ -223,9 +248,13 @@ public:
     busy_.store(false);
     pending_.store(false);
     lift_pending_.store(false);
+    deposit_pending_.store(false);
+    retreat_pending_.store(false);
     abort_.store(false);
     approach_active_ = false;
     completion_sent_ = false;
+    acceptance_sent_ = false;
+    failure_pending_ = false;
     elapsed_ = 0.0;
     cartesian_started_ = false;
     cartesian_reported_ = false;
@@ -348,6 +377,39 @@ public:
         RCLCPP_WARN(get_node()->get_logger(), "LIFT REJECTED: approach must be complete.");
       }
     }
+    if (deposit_pending_.exchange(false)) {
+      const auto point = *deposit_buffer_.readFromRT();
+      const KDL::Vector target(point[0], point[1], point[2]);
+      KDL::Frame actual;
+      const double clearance_z = target.z() + 0.12;
+      if (approach_active_ && approach_stage_ == 2 && approach_finished_ && completion_sent_ &&
+          fk_solver_->JntToCart(q_, actual) >= 0 && (target - actual.p).Norm() < 0.65 &&
+          clearance_z > actual.p.z() && clearance_z - actual.p.z() < 0.35) {
+        deposit_target_ = target;
+        approach_stage_ = 3;
+        approach_finished_ = false;
+        completion_sent_ = false;
+        last_heartbeat_.store(steady_seconds());
+        cartesian_delta_ = {0.0, 0.0, clearance_z - actual.p.z()};
+        cartesian_started_ = false;
+        RCLCPP_INFO(get_node()->get_logger(), "DEPOSIT: raise to transfer height.");
+      } else {
+        RCLCPP_WARN(get_node()->get_logger(), "DEPOSIT REJECTED: lift or clearance invalid.");
+      }
+    }
+    if (retreat_pending_.exchange(false)) {
+      if (approach_active_ && approach_stage_ == 5 && approach_finished_) {
+        approach_stage_ = 6;
+        approach_finished_ = false;
+        completion_sent_ = false;
+        last_heartbeat_.store(steady_seconds());
+        cartesian_delta_ = {0.0, 0.0, 0.14};
+        cartesian_started_ = false;
+        RCLCPP_INFO(get_node()->get_logger(), "RETREAT: raise vertically out of storage.");
+      } else {
+        RCLCPP_WARN(get_node()->get_logger(), "RETREAT REJECTED: deposit stage 5 not completed.");
+      }
+    }
     if (cartesian_enabled_ && elapsed_ >= 16.0) {
       if (!compute_cartesian_acceleration(commanded_acceleration, dt)) {
         stop();
@@ -355,6 +417,16 @@ public:
       }
     }
 
+    if (approach_active_ && !acceptance_sent_ && acceptance_publisher_->trylock()) {
+      acceptance_publisher_->msg_.data = true;
+      acceptance_publisher_->unlockAndPublish();
+      acceptance_sent_ = true;
+    }
+    if (failure_pending_ && completion_publisher_->trylock()) {
+      completion_publisher_->msg_.data = false;
+      completion_publisher_->unlockAndPublish();
+      failure_pending_ = false;
+    }
     if (approach_active_ && approach_finished_ && !completion_sent_ && completion_publisher_->trylock()) {
       completion_publisher_->msg_.data = true;
       completion_publisher_->unlockAndPublish();
@@ -385,9 +457,11 @@ public:
       command_interfaces_[command_index_[i]].set_value(torque[i]);
     }
 
+    if (elapsed_ >= 16.0 && !busy_.load()) {
+      home_ready_.store(max_error < 0.02 && max_velocity < 0.02);
+    }
     if (elapsed_ >= 16.0 && !reported_) {
       reported_ = true;
-      home_ready_.store(max_error < 0.02 && max_velocity < 0.02);
       RCLCPP_INFO(
         get_node()->get_logger(),
         "HOME check | final error %.6f rad | velocity %.6f rad/s | "
@@ -419,7 +493,9 @@ private:
       cartesian_started_ = true;
       cartesian_reported_ = false;
       cartesian_start_ = actual;
-      lift_integral_.fill(0.0);
+      if (approach_stage_ != 4 && approach_stage_ != 5 && approach_stage_ != 7) {
+        lift_integral_.fill(0.0);
+      }
       cartesian_yaw_delta_ = 0.0;
       if (approach_active_ && approach_stage_ == 0) {
         const double yaw = std::atan2(actual.M(1, 0), actual.M(0, 0));
@@ -440,8 +516,18 @@ private:
 
     const double t = elapsed_ - cartesian_start_time_;
     double duration = approach_active_ ? 7.0 : 8.0;
-    if (approach_active_ && approach_stage_ == 2) {
-      duration = 5.0;
+    if (approach_active_) {
+      if (approach_stage_ == 2) {
+        duration = 5.0;  // Initial 5 cm lift
+      } else if (approach_stage_ == 3) {
+        duration = 7.5;  // Vertical raise to transfer height (larger delta ~15 cm, gentler acceleration)
+      } else if (approach_stage_ == 4) {
+        duration = 8.5;  // Horizontal transfer across to storage (55 cm move, smoother profile)
+      } else if (approach_stage_ == 5) {
+        duration = 6.0;  // Vertical descent into storage bin
+      } else if (approach_stage_ == 6) {
+        duration = 5.0;  // Vertical raise out of storage (14 cm)
+      }
     }
     const double settling = approach_active_ ? 1.5 : 3.0;
     const double s = std::clamp(t / duration, 0.0, 1.0);
@@ -497,7 +583,7 @@ private:
       task_acceleration(i) =
         desired_acceleration + 25.0 * error(i) +
         10.0 * (desired_velocity - measured_twist(i));
-      if (approach_active_ && approach_stage_ == 2) {
+      if (approach_active_ && approach_stage_ >= 2) {
         // Reject the steady load error during the lift without changing pre-grasp tracking.
         const double bound = i < 3 ? 0.06 : 0.25;
         lift_integral_[i] = std::clamp(lift_integral_[i] + error(i) * dt, -bound, bound);
@@ -542,7 +628,7 @@ private:
           RCLCPP_ERROR(
             get_node()->get_logger(),
             "%s ABORTED: convergence timeout, position error %.2f mm, orientation error %.4f rad.",
-            approach_stage_ == 2 ? "LIFT" : "APPROACH",
+            approach_stage_ >= 3 ? "DEPOSIT" : (approach_stage_ == 2 ? "LIFT" : "APPROACH"),
             1000.0 * position_error, rotation_error);
           hold_here();
           for (size_t i = 0; i < 6; ++i) {acceleration[i] = -kd_[i] * qdot_(i);}
@@ -556,10 +642,34 @@ private:
         RCLCPP_INFO(get_node()->get_logger(), "APPROACH: vertical descent to pregrasp height.");
         return true;
       }
+      if (approach_stage_ == 3) {
+        approach_stage_ = 4;
+        cartesian_delta_ = {deposit_target_.x() - actual.p.x(),
+          deposit_target_.y() - actual.p.y(), 0.0};
+        cartesian_started_ = false;
+        RCLCPP_INFO(get_node()->get_logger(), "DEPOSIT: transfer above storage.");
+        return true;
+      }
+      if (approach_stage_ == 4) {
+        approach_stage_ = 5;
+        cartesian_delta_ = {0.0, 0.0, deposit_target_.z() - actual.p.z()};
+        cartesian_started_ = false;
+        RCLCPP_INFO(get_node()->get_logger(), "DEPOSIT: lower to release height.");
+        return true;
+      }
+      if (approach_stage_ == 6) {
+        approach_stage_ = 7;
+        cartesian_delta_ = {approach_target_.x() - actual.p.x(),
+          approach_target_.y() - actual.p.y(), 0.0};
+        cartesian_started_ = false;
+        RCLCPP_INFO(get_node()->get_logger(), "RETREAT: transfer above tray.");
+        return true;
+      }
       approach_finished_ = true;
       RCLCPP_INFO(
         get_node()->get_logger(), "%s COMPLETE: holding at target, error %.2f mm.",
-        approach_stage_ == 2 ? "LIFT" : "APPROACH", 1000.0 * position_error);
+        approach_stage_ >= 6 ? "RETREAT" : (approach_stage_ >= 3 ? "DEPOSIT" : (approach_stage_ == 2 ? "LIFT" : "APPROACH")),
+        1000.0 * position_error);
     }
     if (t >= duration + settling && !cartesian_reported_) {
       cartesian_reported_ = true;
@@ -591,6 +701,7 @@ private:
 
   void hold_here()
   {
+    failure_pending_ = approach_active_;
     approach_active_ = false;
     cartesian_enabled_ = false;
     test_motion_ = false;
@@ -637,12 +748,21 @@ private:
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr abort_subscription_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr lift_subscription_;
   std::atomic<bool> lift_pending_{false};
+  rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr deposit_subscription_;
+  realtime_tools::RealtimeBuffer<std::array<double, 3>> deposit_buffer_;
+  std::atomic<bool> deposit_pending_{false};
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr retreat_subscription_;
+  std::atomic<bool> retreat_pending_{false};
+  KDL::Vector deposit_target_;
   realtime_tools::RealtimeBuffer<std::array<double, 4>> target_buffer_;
   std::atomic<bool> home_ready_{false}, busy_{false}, pending_{false}, abort_{false};
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr heartbeat_subscription_;
   std::atomic<double> last_heartbeat_{0.0};
   bool approach_finished_{false};
   bool completion_sent_{false};
+  bool failure_pending_{false};
+  bool acceptance_sent_{false};
+  std::unique_ptr<realtime_tools::RealtimePublisher<std_msgs::msg::Bool>> acceptance_publisher_;
   std::unique_ptr<realtime_tools::RealtimePublisher<std_msgs::msg::Bool>> completion_publisher_;
   bool approach_active_{false};
   int approach_stage_{0};

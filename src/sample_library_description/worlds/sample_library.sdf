@@ -143,6 +143,57 @@
         </visual>
       </link>
     </model>
+    <model name="sample_storage">
+      <static>true</static>
+      <pose>1.12 0.33 0 0 0 0</pose>
+      <link name="storage_link">
+        <collision name="support_collision">
+          <pose>0 0 0.15 0 0 0</pose>
+          <geometry><box><size>0.10 0.10 0.30</size></box></geometry>
+        </collision>
+        <visual name="support_visual">
+          <pose>0 0 0.15 0 0 0</pose>
+          <geometry><box><size>0.10 0.10 0.30</size></box></geometry>
+          <material><diffuse>0.22 0.52 0.46 1</diffuse></material>
+        </visual>
+        <collision name="storage_floor_collision">
+          <pose>0 0 0.31 0 0 0</pose>
+          <geometry><box><size>0.24 0.18 0.02</size></box></geometry>
+        </collision>
+        <visual name="storage_floor_visual">
+          <pose>0 0 0.31 0 0 0</pose>
+          <geometry><box><size>0.24 0.18 0.02</size></box></geometry>
+          <material><diffuse>0.22 0.52 0.46 1</diffuse></material>
+        </visual>
+        <collision name="back_rim_collision">
+          <pose>0.115 0 0.33 0 0 0</pose>
+          <geometry><box><size>0.01 0.18 0.02</size></box></geometry>
+        </collision>
+        <visual name="back_rim_visual">
+          <pose>0.115 0 0.33 0 0 0</pose>
+          <geometry><box><size>0.01 0.18 0.02</size></box></geometry>
+          <material><diffuse>0.22 0.52 0.46 1</diffuse></material>
+        </visual>
+        <collision name="left_rim_collision">
+          <pose>0 0.085 0.33 0 0 0</pose>
+          <geometry><box><size>0.22 0.01 0.02</size></box></geometry>
+        </collision>
+        <visual name="left_rim_visual">
+          <pose>0 0.085 0.33 0 0 0</pose>
+          <geometry><box><size>0.22 0.01 0.02</size></box></geometry>
+          <material><diffuse>0.22 0.52 0.46 1</diffuse></material>
+        </visual>
+        <collision name="right_rim_collision">
+          <pose>0 -0.085 0.33 0 0 0</pose>
+          <geometry><box><size>0.22 0.01 0.02</size></box></geometry>
+        </collision>
+        <visual name="right_rim_visual">
+          <pose>0 -0.085 0.33 0 0 0</pose>
+          <geometry><box><size>0.22 0.01 0.02</size></box></geometry>
+          <material><diffuse>0.22 0.52 0.46 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
     <model name="ur5e_pedestal">
       <static>true</static>
       <pose>0.95 0.65 0.225 0 0 0</pose>

@@ -8,15 +8,17 @@ import time
 import rclpy
 from arm_approach import DOCK_CORRECTION_REQUIRED
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
 
 
-def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False):
+def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, deposit=False, resume_docked=False):
     logger = node.get_logger()
     navigator = ActionClient(node, NavigateToPose, "/navigate_to_pose")
     handle = None
@@ -24,83 +26,92 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False):
     controller = None
 
     try:
-        if not navigator.wait_for_server(timeout_sec=15.0):
-            logger.error("NavigateToPose non disponibile.")
-            return 1
+        if not resume_docked:
+            if not navigator.wait_for_server(timeout_sec=15.0):
+                logger.error("NavigateToPose non disponibile.")
+                return 1
 
-        goal = NavigateToPose.Goal()
-        goal.pose.header.frame_id = "map"
-        goal.pose.header.stamp = node.get_clock().now().to_msg()
-        goal.pose.pose.position.x = -0.30
-        goal.pose.pose.position.y = 0.10
-        half_yaw = 0.0
-        goal.pose.pose.orientation.z = math.sin(half_yaw)
-        goal.pose.pose.orientation.w = math.cos(half_yaw)
+            goal = NavigateToPose.Goal()
+            goal.pose.header.frame_id = "map"
+            goal.pose.header.stamp = node.get_clock().now().to_msg()
+            goal.pose.pose.position.x = -0.30
+            goal.pose.pose.position.y = 0.10
+            half_yaw = 0.0
+            goal.pose.pose.orientation.z = math.sin(half_yaw)
+            goal.pose.pose.orientation.w = math.cos(half_yaw)
 
-        logger.info("Nav2: invio la posa di ingresso al docking.")
-        response = navigator.send_goal_async(goal)
-        rclpy.spin_until_future_complete(node, response)
-        handle = response.result()
+            logger.info("Nav2: invio la posa di ingresso al docking.")
+            response = navigator.send_goal_async(goal)
+            rclpy.spin_until_future_complete(node, response)
+            handle = response.result()
 
-        if not handle.accepted:
-            logger.error("Nav2 ha rifiutato il goal.")
-            return 1
+            if not handle.accepted:
+                logger.error("Nav2 ha rifiutato il goal.")
+                return 1
 
-        result_future = handle.get_result_async()
-        rclpy.spin_until_future_complete(node, result_future, timeout_sec=90.0)
-        if not result_future.done():
-            logger.error("Nav2: tempo massimo raggiunto.")
-            return 1
-        if result_future.result().status != GoalStatus.STATUS_SUCCEEDED:
-            logger.error("Nav2 non ha raggiunto la posa di ingresso.")
-            return 1
+            result_future = handle.get_result_async()
+            rclpy.spin_until_future_complete(node, result_future, timeout_sec=90.0)
+            if not result_future.done():
+                logger.error("Nav2: tempo massimo raggiunto.")
+                return 1
+            if result_future.result().status != GoalStatus.STATUS_SUCCEEDED:
+                logger.error("Nav2 non ha raggiunto la posa di ingresso.")
+                return 1
 
-        logger.info("Nav2 SUCCEEDED. Attendo una posa visiva aggiornata.")
-        earliest_stamp = node.get_clock().now().nanoseconds
-        marker_ready = False
+            logger.info("Nav2 SUCCEEDED. Attendo una posa visiva aggiornata.")
+            earliest_stamp = node.get_clock().now().nanoseconds
+            marker_ready = False
 
-        def on_visual_goal(msg):
-            nonlocal marker_ready
-            stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-            if (
-                msg.header.frame_id == "library_mobile/base_link"
-                and stamp > earliest_stamp
-                and math.isfinite(msg.pose.position.x)
-                and math.isfinite(msg.pose.position.y)
-            ):
-                marker_ready = True
+            def on_visual_goal(msg):
+                nonlocal marker_ready
+                stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+                if (
+                    msg.header.frame_id == "library_mobile/base_link"
+                    and stamp > earliest_stamp
+                    and math.isfinite(msg.pose.position.x)
+                    and math.isfinite(msg.pose.position.y)
+                ):
+                    marker_ready = True
 
-        node.create_subscription(
-            PoseStamped, "/dock_marker/goal_pose", on_visual_goal, 1
-        )
-        deadline = time.monotonic() + 8.0
-        while not marker_ready and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0.1)
+            node.create_subscription(
+                PoseStamped, "/dock_marker/goal_pose", on_visual_goal, 1
+            )
+            deadline = time.monotonic() + 8.0
+            while not marker_ready and time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=0.1)
 
-        if not marker_ready:
-            logger.error("Nessuna posa visiva aggiornata. Docking non avviato.")
-            return 1
+            if not marker_ready:
+                logger.error("Nessuna posa visiva aggiornata. Docking non avviato.")
+                return 1
 
-        logger.info("Tag acquisito. Avvio il controller di docking.")
-        dock_command = ["ros2", "run", "sample_library_bringup", "dock_controller.py"]
-        if collaborate:
-            logger.info("Il mobile si ferma alla posa preliminare, 9 cm prima della posa di presa.")
-            dock_command += ["--ros-args", "-p", "pre_dock_standoff:=0.09"]
-        controller = subprocess.Popen(dock_command, start_new_session=True)
-        dock_result = controller.wait()
-        if dock_result != 0 or not collaborate:
-            return dock_result
+            logger.info("Tag acquisito. Avvio il controller di docking.")
+            dock_command = ["ros2", "run", "sample_library_bringup", "dock_controller.py"]
+            if collaborate:
+                logger.info("Il mobile si ferma alla posa preliminare, 9 cm prima della posa di presa.")
+                dock_command += ["--ros-args", "-p", "pre_dock_standoff:=0.09"]
+            controller = subprocess.Popen(dock_command, start_new_session=True)
+            dock_result = controller.wait()
+            if dock_result != 0 or not collaborate:
+                return dock_result
+
+        else:
+            logger.info("Riprendo con mobile già fermo: verifica della posa e correzione se necessaria.")
 
         logger.info("Il mobile ha confermato lo stop. Il braccio valuta la posa preliminare.")
         approach_command = [
             "ros2", "run", "sample_library_bringup", "arm_approach.py", "--sample", "--execute",
         ]
-        if pick:
+        if deposit:
+            approach_command.append("--deposit")
+        elif pick:
             approach_command.append("--pick")
         elif grasp_approach:
             approach_command.append("--grasp-approach")
         controller = subprocess.Popen(approach_command, start_new_session=True)
         arm_result = controller.wait()
+        if arm_result == 0 and deposit:
+            logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
+            return undock_mobile(node)
         if arm_result != DOCK_CORRECTION_REQUIRED:
             return arm_result
 
@@ -116,7 +127,11 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False):
 
         logger.info("Mobile fermo dopo la correzione. Il braccio misura nuovamente il campione.")
         controller = subprocess.Popen(approach_command, start_new_session=True)
-        return controller.wait()
+        arm_result = controller.wait()
+        if arm_result == 0 and deposit:
+            logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
+            return undock_mobile(node)
+        return arm_result
 
     finally:
         if handle is not None and handle.accepted and (
@@ -134,6 +149,68 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False):
             controller.wait()
 
 
+def undock_mobile(node):
+    logger = node.get_logger()
+    publisher = node.create_publisher(Twist, "/cmd_vel", 10)
+    latest = None
+
+    def on_odom(msg):
+        nonlocal latest
+        pose = msg.pose.pose
+        x, y = pose.position.x, pose.position.y
+        z, w = pose.orientation.z, pose.orientation.w
+        if all(map(math.isfinite, (x, y, z, w))) and math.hypot(z, w) > .9:
+            yaw = math.atan2(2 * w * z, 1 - 2 * z * z)
+            stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+            if latest is None or stamp > latest[4]:
+                latest = x, y, yaw, time.monotonic(), stamp
+
+    subscription = node.create_subscription(
+        Odometry, "/model/library_mobile/odometry", on_odom, qos_profile_sensor_data
+    )
+    try:
+        deadline = time.monotonic() + 5.0
+        while rclpy.ok() and time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=.05)
+            if latest is not None and publisher.get_subscription_count():
+                break
+        else:
+            logger.error("Disimpegno fermo: odometria o bridge dei comandi assente.")
+            return 1
+
+        x0, y0, yaw0, _, _ = latest
+        c, s = math.cos(yaw0), math.sin(yaw0)
+        deadline = time.monotonic() + 55.0
+        logger.info("Retromarcia controllata: obiettivo 0,70 m misurati dall’odometria.")
+        while rclpy.ok() and time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=.05)
+            x, y, yaw, received, _ = latest
+            if time.monotonic() - received > 1.0:
+                logger.error("Disimpegno interrotto: odometria non aggiornata.")
+                return 1
+            dx, dy = x - x0, y - y0
+            retreat = -(dx*c + dy*s)
+            lateral = -dx*s + dy*c
+            heading_error = math.atan2(math.sin(yaw-yaw0), math.cos(yaw-yaw0))
+            if retreat < -.02 or abs(lateral) > .08 or abs(heading_error) > math.radians(8):
+                logger.error("Disimpegno interrotto: deviazione dalla retromarcia prevista.")
+                return 1
+            if retreat >= .70:
+                logger.info(f"DISIMPEGNO COMPLETATO: {retreat:.3f} m misurati in retromarcia.")
+                return 0
+            command = Twist()
+            command.linear.x = -min(.15, max(.035, .6 * (.70 - retreat)))
+            publisher.publish(command)
+        logger.error("Disimpegno interrotto: distanza non raggiunta entro il limite.")
+        return 1
+    finally:
+        for _ in range(4):
+            publisher.publish(Twist())
+            time.sleep(.05)
+        node.destroy_subscription(subscription)
+        node.destroy_publisher(publisher)
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
@@ -141,11 +218,16 @@ def main():
     mode.add_argument("--collaborate", action="store_true", help="Missione collaborativa (modalità predefinita)")
     mode.add_argument("--demo-correction", action="store_true", help=argparse.SUPPRESS)
     arm_mode = parser.add_mutually_exclusive_group()
+    arm_mode.add_argument("--deposit", action="store_true", help="Prendi e deposita il campione")
     arm_mode.add_argument("--pick", action="store_true", help="Prendi il campione e verifica il sollevamento")
     arm_mode.add_argument("--grasp-approach", action="store_true", help="Scendi alla quota di presa con ganasce aperte")
+    parser.add_argument("--resume-docked", action="store_true",
+                        help="Riparti dalla verifica con il mobile già dockato e il braccio in HOME")
     args, ros_args = parser.parse_known_args()
-    if (args.grasp_approach or args.pick) and args.dock_only:
-        parser.error("--grasp-approach e --pick richiedono la missione con il braccio")
+    if args.resume_docked and args.dock_only:
+        parser.error("--resume-docked richiede la missione collaborativa")
+    if (args.grasp_approach or args.pick or args.deposit) and args.dock_only:
+        parser.error("--grasp-approach, --pick e --deposit richiedono la missione con il braccio")
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
     node = Node(
         "dock_mission",
@@ -154,7 +236,8 @@ def main():
     try:
         return run_mission(
             node, collaborate=not args.dock_only,
-            grasp_approach=args.grasp_approach, pick=args.pick,
+            grasp_approach=args.grasp_approach, pick=args.pick, deposit=args.deposit,
+            resume_docked=args.resume_docked,
         )
     except KeyboardInterrupt:
         node.get_logger().info("Missione interrotta.")

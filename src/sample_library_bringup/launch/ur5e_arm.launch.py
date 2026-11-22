@@ -136,20 +136,19 @@ def generate_launch_description():
         ],
     )
 
+    # Start waiting for the effort interfaces while Gazebo creates the arm.
+    # Activate the remaining controllers after the arm is held in place.
     return LaunchDescription([
         RegisterEventHandler(OnProcessExit(
-            target_action=spawn,
-            on_exit=[joint_states],
+            target_action=effort_controller,
+            on_exit=lambda event, context: [joint_states] if event.returncode == 0 else [],
         )),
         RegisterEventHandler(OnProcessExit(
             target_action=joint_states,
-            on_exit=[effort_controller],
-        )),
-        RegisterEventHandler(OnProcessExit(
-            target_action=effort_controller,
-            on_exit=[gripper_controller],
+            on_exit=lambda event, context: [gripper_controller] if event.returncode == 0 else [],
         )),
         state_publisher,
         mount_tf,
         spawn,
+        effort_controller,
     ])

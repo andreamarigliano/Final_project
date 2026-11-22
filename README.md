@@ -45,10 +45,10 @@ In that container terminal:
 ```bash
 cd ~/ros2_ws/src
 source install/setup.bash
-ros2 run sample_library_bringup dock_mission.py --pick
+ros2 run sample_library_bringup dock_mission.py --deposit
 ```
 
-Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e locates the sample, closes the gripper and lifts it automatically. The mission ends with `PRESA VERIFICATA` and the sample held above the tray.
+Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e picks up the sample, deposits it in the storage compartment and retreats above the tray. The mobile then reverses 70 cm. The mission ends with `DISIMPEGNO COMPLETATO`.
 
 To run the demo again, stop the launch with **Ctrl+C**, start Gazebo again with the same launch command, then rerun the mission.
 

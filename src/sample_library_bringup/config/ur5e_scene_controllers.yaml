@@ -15,8 +15,8 @@ sample_gripper_controller:
     state_interfaces: [position, velocity]
     allow_partial_joints_goal: false
     gains:
-      sample_left_jaw_joint: {p: 120.0, i: 30.0, d: 1.1, i_clamp: 0.1}
-      sample_right_jaw_joint: {p: 120.0, i: 30.0, d: 1.1, i_clamp: 0.1}
+      sample_left_jaw_joint: {p: 220.0, i: 60.0, d: 1.5, i_clamp: 0.35}
+      sample_right_jaw_joint: {p: 220.0, i: 60.0, d: 1.5, i_clamp: 0.35}
 arm_effort_controller:
   ros__parameters:
     description_file: /tmp/library_ur5e_effort.urdf

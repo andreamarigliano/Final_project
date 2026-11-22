@@ -101,31 +101,39 @@ def segment_box(a, b, low, high):
     return True
 
 
-def obstacles(world_path):
+def obstacles(world_path, *, include_storage=False):
     root = ET.parse(world_path).getroot()
+    names = ['workbench', 'ur5e_pedestal']
+    if include_storage:
+        names.append('sample_storage')
     result = []
-    for name in ('workbench', 'ur5e_pedestal'):
+    for name in names:
         model = root.find(f"./world/model[@name='{name}']")
         link = model.find('link')
-        collision = link.find('collision')
-        pose = sdf_pose(model)@sdf_pose(link)@sdf_pose(collision)
-        if not np.allclose(pose[:3,:3], np.eye(3), atol=1e-8):
-            raise ValueError('Ostacoli ruotati: controllo AABB non applicabile')
-        size = np.fromstring(collision.findtext('geometry/box/size'),sep=' ')
-        result.append((name, pose[:3,3]-size/2, pose[:3,3]+size/2))
+        for collision in link.findall('collision'):
+            pose = sdf_pose(model) @ sdf_pose(link) @ sdf_pose(collision)
+            if not np.allclose(pose[:3, :3], np.eye(3), atol=1e-8):
+                raise ValueError('Ostacoli ruotati: controllo AABB non applicabile')
+            size = np.fromstring(collision.findtext('geometry/box/size'), sep=' ')
+            result.append((name, pose[:3, 3] - size/2, pose[:3, 3] + size/2))
     return result
 
 
 def check_path(model, seed, target, arm_in_map, boxes, progress=lambda: None, *, yaw_delta=0.0):
-    actual, _, _ = model.fk(seed)
-    orientation = actual[:3,:3]
-    start = actual[:3,3]
+    start = model.fk(seed)[0][:3, 3]
     high = np.array([target[0], target[1], start[2]])
+    return check_waypoints(model, seed, (high, target), arm_in_map, boxes, progress, yaw_delta=yaw_delta)[:3]
+
+
+def check_waypoints(model, seed, waypoints, arm_in_map, boxes, progress=lambda: None, *, yaw_delta=0.0):
+    actual = model.fk(seed)[0]
+    orientation = actual[:3, :3]
+    points = (actual[:3, 3], *waypoints)
     q = seed.copy()
     min_margin = float('inf')
     max_step = 0.
     count = 0
-    for segment, (begin, end) in enumerate(((start, high), (high, target))):
+    for segment, (begin, end) in enumerate(zip(points, points[1:])):
         for fraction in np.linspace(0,1,101):
             desired = begin+(end-begin)*fraction
             previous = q.copy()
@@ -142,17 +150,29 @@ def check_path(model, seed, target, arm_in_map, boxes, progress=lambda: None, *,
             _,jac,points = model.fk(q)
             if np.linalg.svd(jac,compute_uv=False)[-1] < 0.015:
                 raise ValueError('Percorso prossimo a singolarita')
-            world = (arm_in_map[:3,:3]@points.T).T+arm_in_map[:3,3]
-            # Skip base-to-shoulder: it is intentionally attached to the pedestal.
-            for a,b in zip(world[1:-1],world[2:]):
-                if np.linalg.norm(a-b) < 1e-6:
-                    continue
-                radius = 0.065
-                if min(a[2],b[2])-radius < 0.02:
-                    raise ValueError('Margine dal pavimento insufficiente')
-                for name,lo,hi in boxes:
-                    if segment_box(a,b,lo-radius,hi+radius):
-                        raise ValueError(f'Possibile collisione con {name}')
+            check_clearance(points, arm_in_map, boxes)
             count+=1
             progress()
-    return count,min_margin,max_step
+    return count, min_margin, max_step, q
+
+
+def check_clearance(points, arm_in_map, boxes):
+    world = (arm_in_map[:3,:3]@points.T).T+arm_in_map[:3,3]
+    # Skip base-to-shoulder: it is intentionally attached to the pedestal.
+    for a,b in zip(world[1:-1],world[2:]):
+        if np.linalg.norm(a-b) < 1e-6:
+            continue
+        radius = 0.065
+        if min(a[2],b[2])-radius < 0.02:
+            raise ValueError('Margine dal pavimento insufficiente')
+        for name,lo,hi in boxes:
+            if segment_box(a,b,lo-radius,hi+radius):
+                raise ValueError(f'Possibile collisione con {name}')
+
+def check_joint_path(model, start, goal, arm_in_map, boxes, progress=lambda: None):
+    for fraction in np.linspace(0, 1, 101):
+        q = start + fraction * (goal - start)
+        if np.any(q < model.bounds[:, 0] + .08) or np.any(q > model.bounds[:, 1] - .08):
+            raise ValueError('Rientro HOME troppo vicino a un limite articolare')
+        check_clearance(model.fk(q)[2], arm_in_map, boxes)
+        progress()
