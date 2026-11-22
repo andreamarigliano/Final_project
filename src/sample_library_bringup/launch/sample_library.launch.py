@@ -6,7 +6,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 def generate_launch_description():
@@ -109,15 +109,16 @@ def generate_launch_description():
     bringup_dir = Path(
         get_package_share_directory('sample_library_bringup')
     )
-    map_file = bringup_dir / 'maps' / 'sample_library.yaml'
+    map_file = bringup_dir / 'maps' / 'sample_library_slam_aligned.yaml'
 
     map_server = Node(
         package='nav2_map_server',
         executable='map_server',
         name='map_server',
+        condition=UnlessCondition(LaunchConfiguration('slam')),
         parameters=[{
             'use_sim_time': True,
-            'yaml_filename': str(map_file),
+            'yaml_filename': LaunchConfiguration('map'),
         }],
         output='screen',
     )
@@ -126,6 +127,7 @@ def generate_launch_description():
         package='nav2_amcl',
         executable='amcl',
         name='amcl',
+        condition=UnlessCondition(LaunchConfiguration('slam')),
         parameters=[{
             'use_sim_time': True,
             'global_frame_id': 'map',
@@ -144,11 +146,24 @@ def generate_launch_description():
         package='nav2_lifecycle_manager',
         executable='lifecycle_manager',
         name='lifecycle_manager_localization',
+        condition=UnlessCondition(LaunchConfiguration('slam')),
         parameters=[{
             'use_sim_time': True,
             'autostart': True,
             'node_names': ['map_server', 'amcl'],
         }],
+        output='screen',
+    )
+
+    slam = Node(
+        package='slam_toolbox',
+        executable='async_slam_toolbox_node',
+        name='slam_toolbox',
+        condition=IfCondition(LaunchConfiguration('slam')),
+        parameters=[
+            str(Path(get_package_share_directory('slam_toolbox')) / 'config' / 'mapper_params_online_async.yaml'),
+            str(bringup_dir / 'config' / 'slam_params.yaml'),
+        ],
         output='screen',
     )
 
@@ -181,6 +196,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('arm', default_value='false'),
+        DeclareLaunchArgument('slam', default_value='false'),
+        DeclareLaunchArgument('map', default_value=str(map_file)),
         arm_launch,
         DeclareLaunchArgument(
             'world_file',
@@ -212,6 +229,7 @@ def generate_launch_description():
         map_server,
         amcl,
         localization_manager,
+        slam,
         navigation_launch,
         dock_vision,
     ])

@@ -57,6 +57,9 @@ for model in world.findall("model"):
     if model.findtext("static", default="false").strip() not in ("true", "1"):
         continue
 
+    if not model.findall("link/collision"):
+        continue
+
     model_position = pose(model)
 
     for link in model.findall("link"):

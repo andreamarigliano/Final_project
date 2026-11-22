@@ -1,6 +1,6 @@
 # Robotic Sample Library
 
-A mobile robot delivers a sample to a workbench in Gazebo. An overhead camera locates the sample, and a fixed UR5e picks it up. The project uses ROS 2 Humble and Ignition Gazebo Fortress.
+A mobile robot delivers a sample to a workbench in Gazebo. An overhead camera locates it, and a fixed UR5e picks it up and deposits it in storage. The mobile then returns to the loading point using Nav2 and a saved LiDAR SLAM map. The project uses ROS 2 Humble and Ignition Gazebo Fortress.
 
 ## 1. Start Docker
 
@@ -48,9 +48,31 @@ source install/setup.bash
 ros2 run sample_library_bringup dock_mission.py --deposit
 ```
 
-Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e picks up the sample, deposits it in the storage compartment and retreats above the tray. The mobile then reverses 70 cm. The mission ends with `DISIMPEGNO COMPLETATO`.
+Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e picks up the sample, deposits it in the storage compartment and retreats above the tray. The mobile then reverses 70 cm and returns with Nav2 to its starting pose, used as the loading point. The mission ends with `RITORNO COMPLETATO`.
 
 To run the demo again, stop the launch with **Ctrl+C**, start Gazebo again with the same launch command, then rerun the mission.
+
+## 4. Map the environment with SLAM
+
+Start a fresh scene in mapping mode:
+
+```bash
+ros2 launch sample_library_bringup sample_library.launch.py arm:=true slam:=true
+```
+
+In a second configured Docker terminal, drive around the walls and shelves with:
+
+```bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+```
+
+Stop the mobile, then save the LiDAR map from the repository root:
+
+```bash
+ros2 run nav2_map_server map_saver_cli -f src/sample_library_bringup/maps/sample_library_slam --ros-args -p use_sim_time:=true
+```
+
+The mission loads `sample_library_slam_aligned.yaml`, the acquired LiDAR map aligned to the Gazebo world. Align any newly acquired map before using the mission goals. The launch accepts `map:=/absolute/path/to/map.yaml`.
 
 ## Project layout
 

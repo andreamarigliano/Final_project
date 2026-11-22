@@ -21,41 +21,11 @@ from rclpy.signals import SignalHandlerOptions
 def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, deposit=False, resume_docked=False):
     logger = node.get_logger()
     navigator = ActionClient(node, NavigateToPose, "/navigate_to_pose")
-    handle = None
-    result_future = None
     controller = None
 
     try:
         if not resume_docked:
-            if not navigator.wait_for_server(timeout_sec=15.0):
-                logger.error("NavigateToPose non disponibile.")
-                return 1
-
-            goal = NavigateToPose.Goal()
-            goal.pose.header.frame_id = "map"
-            goal.pose.header.stamp = node.get_clock().now().to_msg()
-            goal.pose.pose.position.x = -0.30
-            goal.pose.pose.position.y = 0.10
-            half_yaw = 0.0
-            goal.pose.pose.orientation.z = math.sin(half_yaw)
-            goal.pose.pose.orientation.w = math.cos(half_yaw)
-
-            logger.info("Nav2: invio la posa di ingresso al docking.")
-            response = navigator.send_goal_async(goal)
-            rclpy.spin_until_future_complete(node, response)
-            handle = response.result()
-
-            if not handle.accepted:
-                logger.error("Nav2 ha rifiutato il goal.")
-                return 1
-
-            result_future = handle.get_result_async()
-            rclpy.spin_until_future_complete(node, result_future, timeout_sec=90.0)
-            if not result_future.done():
-                logger.error("Nav2: tempo massimo raggiunto.")
-                return 1
-            if result_future.result().status != GoalStatus.STATUS_SUCCEEDED:
-                logger.error("Nav2 non ha raggiunto la posa di ingresso.")
+            if navigate_to(node, navigator, -.30, .10, 0., "ingresso al docking") != 0:
                 return 1
 
             logger.info("Nav2 SUCCEEDED. Attendo una posa visiva aggiornata.")
@@ -111,7 +81,7 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, dep
         arm_result = controller.wait()
         if arm_result == 0 and deposit:
             logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
-            return undock_mobile(node)
+            return finish_deposit(node, navigator)
         if arm_result != DOCK_CORRECTION_REQUIRED:
             return arm_result
 
@@ -130,16 +100,10 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, dep
         arm_result = controller.wait()
         if arm_result == 0 and deposit:
             logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
-            return undock_mobile(node)
+            return finish_deposit(node, navigator)
         return arm_result
 
     finally:
-        if handle is not None and handle.accepted and (
-            result_future is None or not result_future.done()
-        ):
-            cancel = handle.cancel_goal_async()
-            rclpy.spin_until_future_complete(node, cancel, timeout_sec=3.0)
-
         if controller is not None and controller.poll() is None:
             # SIGINT permette al controller di pubblicare lo stop nel finally.
             try:
@@ -147,6 +111,56 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, dep
             except ProcessLookupError:
                 pass
             controller.wait()
+
+
+def navigate_to(node, navigator, x, y, yaw, destination):
+    logger = node.get_logger()
+    handle = None
+    result_future = None
+    try:
+        if not navigator.wait_for_server(timeout_sec=15.0):
+            logger.error("NavigateToPose non disponibile.")
+            return 1
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = "map"
+        goal.pose.header.stamp = node.get_clock().now().to_msg()
+        goal.pose.pose.position.x = x
+        goal.pose.pose.position.y = y
+        goal.pose.pose.orientation.z = math.sin(yaw / 2)
+        goal.pose.pose.orientation.w = math.cos(yaw / 2)
+        logger.info(f"Nav2: invio la posa di {destination}.")
+        response = navigator.send_goal_async(goal)
+        rclpy.spin_until_future_complete(node, response)
+        handle = response.result()
+        if handle is None or not handle.accepted:
+            logger.error(f"Nav2: goal di {destination} rifiutato.")
+            return 1
+        result_future = handle.get_result_async()
+        rclpy.spin_until_future_complete(node, result_future, timeout_sec=90.0)
+        if not result_future.done():
+            logger.error(f"Nav2: tempo massimo per {destination} raggiunto.")
+            return 1
+        result = result_future.result()
+        if result is None or result.status != GoalStatus.STATUS_SUCCEEDED:
+            logger.error(f"Nav2: posa di {destination} non raggiunta.")
+            return 1
+        return 0
+    finally:
+        if handle is not None and handle.accepted and (
+            result_future is None or not result_future.done()
+        ):
+            cancel = handle.cancel_goal_async()
+            rclpy.spin_until_future_complete(node, cancel, timeout_sec=3.0)
+
+
+def finish_deposit(node, navigator):
+    if undock_mobile(node) != 0:
+        return 1
+    # Initial mobile pose in sample_library.sdf and AMCL, used as the loading point.
+    if navigate_to(node, navigator, -2.0, 0.0, 0.0, "ritorno alla stazione di carico") != 0:
+        return 1
+    node.get_logger().info("RITORNO COMPLETATO: mobile alla stazione di carico.")
+    return 0
 
 
 def undock_mobile(node):
