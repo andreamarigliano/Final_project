@@ -176,7 +176,6 @@ def reload_sample(node, sample_name="library_sample_b", x=-2.0, y=0.0, z=0.282):
     candidates = [
         Path(get_package_share_directory("sample_library_description")) / "models" / sample_name / "model.sdf",
         Path("/home/user/ros2_ws/src/src/sample_library_description/models") / sample_name / "model.sdf",
-        Path("/home/andre/FinalPJ/src/sample_library_description/models") / sample_name / "model.sdf",
     ]
     model_file = None
     for c in candidates:

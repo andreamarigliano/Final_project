@@ -4,17 +4,17 @@ A mobile robot delivers samples to a workbench in Gazebo. An overhead camera loc
 
 ## 1. Start Docker
 
-The coursework Dockerfile and helper scripts are on the Desktop. The commands below assume the repository is at `~/FinalPJ`.
+The Dockerfile and helper scripts are included in `docker/`. The commands below assume the repository is cloned at `~/FinalPJ`.
 
 On the PC, open a terminal and run:
 
 ```bash
-cd ~/Desktop
+cd ~/FinalPJ/docker
 bash docker_build_image.sh cw1
 bash docker_run_container.sh cw1 cw1_cont FinalPJ
 ```
 
-Build the image the first time or after changing the Dockerfile. If `cw1_cont` is already open with FinalPJ mounted, continue from its terminal.
+Build the image the first time or after changing `docker/Dockerfile`. If `cw1_cont` is already running with `FinalPJ` mounted, continue from its terminal.
 
 ## 2. Build FinalPJ and launch Gazebo
 
@@ -36,7 +36,7 @@ Keep this terminal open. Wait for `HOME check`, `sample_gripper_controller` to a
 Open a second terminal on the PC and connect to the same container:
 
 ```bash
-cd ~/Desktop
+cd ~/FinalPJ/docker
 bash docker_connect.sh cw1_cont
 ```
 
@@ -88,6 +88,7 @@ The mission loads `sample_library_slam_aligned.yaml`, the acquired LiDAR map ali
 |---|---|
 | `README.md` | This setup and run guide. |
 | `.gitignore` | Keeps generated files out of Git. |
+| `docker/` | Dockerfile and helper scripts to build, run and connect to the ROS 2 / Gazebo container. |
 | `src/` | ROS 2 source packages. Build from the repository root, which is mounted at `~/ros2_ws/src` in Docker. |
 | `build/` | Intermediate files created by `colcon build`. |
 | `install/` | Built packages and the `setup.bash` file used to make them available in a terminal. |
@@ -98,4 +99,3 @@ The mission loads `sample_library_slam_aligned.yaml`, the acquired LiDAR map ali
 | `sample_library_description/` | Gazebo world, robots, gripper, tray, sample and cameras. |
 | `sample_library_bringup/` | Launch files, map, configuration, vision and mission scripts. Start the demo from this package. |
 | `sample_library_arm_controller/` | Effort controller that moves and holds the UR5e. |
-| `sample_library_mission/` | Empty folder reserved for mission code. The current mission runs from `sample_library_bringup`. |
