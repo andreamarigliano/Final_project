@@ -265,7 +265,7 @@ public:
     saturated_updates_ = 0;
     RCLCPP_INFO(
       get_node()->get_logger(),
-      "Inverse dynamics active. HOME transition: %s, duration 10 seconds.",
+      "Inverse dynamics active. HOME transition: %s, duration 4 seconds.",
       test_motion_ ? "enabled" : "disabled");
     return controller_interface::CallbackReturn::SUCCESS;
   }
@@ -284,9 +284,9 @@ public:
     }
     elapsed_ += dt;
 
-    // Smooth test: wait 3 seconds, then move joint 1 over 6 seconds.
-    const double duration = 10.0;
-    const double s = std::clamp((elapsed_ - 3.0) / duration, 0.0, 1.0);
+    // Smooth HOME transition: wait 1 second, then move over 4 seconds.
+    const double duration = 4.0;
+    const double s = std::clamp((elapsed_ - 1.0) / duration, 0.0, 1.0);
     const double blend = 10.0 * std::pow(s, 3) -
       15.0 * std::pow(s, 4) + 6.0 * std::pow(s, 5);
     const double blend_velocity =
@@ -336,7 +336,7 @@ public:
       max_velocity = std::max(max_velocity, std::abs(velocity[i]));
     }
 
-    if (elapsed_ >= 3.0 && elapsed_ <= 13.0) {
+    if (elapsed_ >= 1.0 && elapsed_ <= 5.0) {
       peak_tracking_error_ = std::max(peak_tracking_error_, max_error);
     }
 
@@ -416,7 +416,7 @@ public:
         RCLCPP_WARN(get_node()->get_logger(), "RETREAT REJECTED: deposit stage 5 not completed.");
       }
     }
-    if (cartesian_enabled_ && elapsed_ >= 16.0) {
+    if (cartesian_enabled_ && elapsed_ >= 6.0) {
       if (!compute_cartesian_acceleration(commanded_acceleration, dt)) {
         stop();
         return controller_interface::return_type::ERROR;
@@ -477,10 +477,10 @@ public:
       command_interfaces_[command_index_[i]].set_value(torque[i]);
     }
 
-    if (elapsed_ >= 16.0 && !busy_.load()) {
+    if (elapsed_ >= 6.0 && !busy_.load()) {
       home_ready_.store(max_error < 0.06 && max_velocity < 0.03);
     }
-    if (elapsed_ >= 16.0 && !reported_) {
+    if (elapsed_ >= 6.0 && !reported_) {
       reported_ = true;
       RCLCPP_INFO(
         get_node()->get_logger(),
@@ -537,23 +537,23 @@ private:
     }
 
     const double t = elapsed_ - cartesian_start_time_;
-    double duration = approach_active_ ? 7.0 : 8.0;
+    double duration = approach_active_ ? 3.0 : 4.0;
     if (approach_active_) {
       if (approach_stage_ == 2) {
-        duration = 5.0;  // Initial 5 cm lift
+        duration = 3.5;  // Initial 5 cm lift
       } else if (approach_stage_ == 3) {
-        duration = 7.5;  // Vertical raise to transfer height (larger delta ~15 cm, gentler acceleration)
+        duration = 6.0;  // Vertical raise to transfer height (16 cm, gentle to keep grip)
       } else if (approach_stage_ == 4) {
-        duration = 10.0;  // Horizontal transfer across to storage (gentler acceleration to prevent slip)
+        duration = 9.5;  // Horizontal transfer across to storage (gentle to prevent slip)
       } else if (approach_stage_ == 5) {
-        duration = 6.0;  // Vertical descent into storage bin
+        duration = 4.5;  // Vertical descent into storage bin
       } else if (approach_stage_ == 6) {
-        duration = 5.0;  // Vertical raise out of storage (14 cm)
+        duration = 2.0;  // Vertical raise out of storage (14 cm)
       } else if (approach_stage_ == 7) {
-        duration = 8.0;  // Direct transfer back to HOME
+        duration = 3.5;  // Direct transfer back to HOME
       }
     }
-    const double settling = approach_active_ ? 1.5 : 3.0;
+    const double settling = approach_active_ ? 0.5 : 1.5;
     const double s = std::clamp(t / duration, 0.0, 1.0);
 
     const double blend =

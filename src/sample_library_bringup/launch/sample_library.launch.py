@@ -3,7 +3,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch.conditions import IfCondition, UnlessCondition
@@ -229,8 +229,8 @@ def generate_launch_description():
         tray_tf,
         map_server,
         amcl,
-        localization_manager,
+        TimerAction(period=3.0, actions=[localization_manager]),
         slam,
-        navigation_launch,
+        TimerAction(period=6.0, actions=[navigation_launch]),
         dock_vision,
     ])

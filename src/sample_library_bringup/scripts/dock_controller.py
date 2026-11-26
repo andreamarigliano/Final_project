@@ -141,20 +141,20 @@ class DockController(Node):
                         self.get_logger().info(
                             f"Verifica stabilità: fermo entro {100*self.position_tolerance:g} cm e {math.degrees(self.yaw_tolerance):g}°."
                         )
-                    if now - stable_since >= 1.0:
+                    if now - stable_since >= 0.4:
                         return (
                             f"Docking completato | errore {distance:.3f} m | "
                             f"yaw {math.degrees(yaw):+.2f} deg | "
-                            "stabile per 1.0 s"
+                            "stabile per 0.4 s"
                         )
                     continue
                 angular = yaw
             else:
                 angular = 1.4 * bearing
                 if abs(bearing) < math.radians(25.0):
-                    command.linear.x = min(0.08, 0.6 * distance)
+                    command.linear.x = min(0.18, 0.8 * distance)
 
-            command.angular.z = max(-0.20, min(0.20, angular))
+            command.angular.z = max(-0.45, min(0.45, angular))
             self.publisher.publish(command)
 
             if now >= next_log:

@@ -167,7 +167,12 @@ def navigate_to(node, navigator, x, y, yaw, destination):
 
 def reload_sample(node, sample_name="library_sample_b", x=-2.0, y=0.0, z=0.282):
     logger = node.get_logger()
-    logger.info(f"RICARICA VASSOIO: generazione campione {sample_name} a quota z={z:.3f} m...")
+    try:
+        mpos = sample_position_in_gazebo("library_mobile")
+        x, y = float(mpos[0]), float(mpos[1])
+    except Exception:
+        pass
+    logger.info(f"RICARICA VASSOIO: generazione campione {sample_name} su vassoio a [{x:.3f}, {y:.3f}, {z:.3f}] m...")
     candidates = [
         Path(get_package_share_directory("sample_library_description")) / "models" / sample_name / "model.sdf",
         Path("/home/user/ros2_ws/src/src/sample_library_description/models") / sample_name / "model.sdf",
@@ -200,7 +205,7 @@ def reload_sample(node, sample_name="library_sample_b", x=-2.0, y=0.0, z=0.282):
         logger.error(f"Eccezione durante la generazione del campione: {exc}")
         return 1
 
-    time.sleep(1.5)
+    time.sleep(0.8)
     try:
         pos = sample_position_in_gazebo(sample_name)
         logger.info(f"RICARICA COMPLETATA: campione {sample_name} posizionato sul vassoio a [{pos[0]:.3f}, {pos[1]:.3f}, {pos[2]:.3f}] m.")
@@ -273,7 +278,7 @@ def undock_mobile(node):
                 logger.info(f"DISIMPEGNO COMPLETATO: {retreat:.3f} m misurati in retromarcia.")
                 return 0
             command = Twist()
-            command.linear.x = -min(.15, max(.035, .6 * (.70 - retreat)))
+            command.linear.x = -min(.28, max(.06, .9 * (.70 - retreat)))
             publisher.publish(command)
         logger.error("Disimpegno interrotto: distanza non raggiunta entro il limite.")
         return 1

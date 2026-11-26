@@ -238,7 +238,7 @@ class Approach(CheckTray):
             raise ValueError('Pose del tag non aggiornate')
 
     def visual_target(self):
-        data = np.array(self.samples[-40:])
+        data = np.array(self.samples[-15:])
         reference = math.atan2(np.mean(np.sin(data[:,2])),np.mean(np.cos(data[:,2])))
         angles = np.array([reference+wrap(a-reference) for a in data[:,2]])
         v = np.array([np.median(data[:,0]),np.median(data[:,1]),np.median(angles)])
@@ -484,7 +484,7 @@ def deposit_sample(node):
     check_stationary()
     node.open_jaws()
     first = sample_position_in_gazebo(sample_name)
-    wait = time.monotonic() + 2.0
+    wait = time.monotonic() + 0.8
     while time.monotonic() < wait:
         rclpy.spin_once(node, timeout_sec=.1)
         check_stationary()
@@ -520,7 +520,7 @@ def retreat_arm(node):
             raise ValueError('Mobile spostato prima del ritiro')
 
     for attempt in range(3):
-        settle_end = time.monotonic() + 2.0
+        settle_end = time.monotonic() + 0.5
         while time.monotonic() < settle_end:
             rclpy.spin_once(node, timeout_sec=.02)
             progress()
@@ -658,20 +658,22 @@ def main():
         node=Approach(use_sample=args.sample)
         if args.lift_only:
             return lift_sample(node)
-        print('Raccolgo 40 pose del tag a mobile fermo...', flush=True)
+        print('Raccolgo 15 pose del tag a mobile fermo...', flush=True)
         deadline = time.monotonic() + 50.0
         next_log = time.monotonic() + 5.0
         while rclpy.ok() and time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=.05)
-            if len(node.samples) >= 40 and node.q is not None and node.odom_pose is not None:
+            if (len(node.samples) >= 15 and node.q is not None and node.odom_pose is not None
+                    and node.buffer.can_transform('base_link', 'map', Time())
+                    and node.buffer.can_transform('map', 'library_mobile/base_link', Time())):
                 break
             now = time.monotonic()
             if now >= next_log:
                 status = 'mobile in movimento' if node.moving else 'attendo tag'
-                print(f'Pose valide: {len(node.samples)}/40 | {status}', flush=True)
+                print(f'Pose valide: {len(node.samples)}/15 | {status}', flush=True)
                 next_log = now + 5.0
-        if len(node.samples) < 40:
-            raise ValueError(f'Pose del tag insufficienti: {len(node.samples)}/40 dopo 50 s')
+        if len(node.samples) < 15:
+            raise ValueError(f'Pose del tag insufficienti: {len(node.samples)}/15 dopo 50 s')
         node.fresh()
         node.report()  # The expected AMCL discrepancy is reported, not used for the target.
         visual,world,target,arm=node.visual_target()
