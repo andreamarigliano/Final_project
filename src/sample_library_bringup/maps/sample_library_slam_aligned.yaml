@@ -2,8 +2,8 @@ image: sample_library_slam_aligned.pgm
 mode: trinary
 resolution: 0.05
 origin:
-- -4.25
-- -3.45
+- -4.3
+- -3.195
 - 0.0
 negate: 0
 occupied_thresh: 0.65
