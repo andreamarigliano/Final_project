@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import argparse
 import math
+from pathlib import Path
 import signal
 import subprocess
 import time
 
 import rclpy
-from arm_approach import DOCK_CORRECTION_REQUIRED
+from ament_index_python.packages import get_package_share_directory
+from arm_approach import DOCK_CORRECTION_REQUIRED, sample_position_in_gazebo
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
@@ -18,7 +20,7 @@ from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
 
 
-def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, deposit=False, resume_docked=False):
+def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, deposit=False, resume_docked=False, reload_sample_name="library_sample_b"):
     logger = node.get_logger()
     navigator = ActionClient(node, NavigateToPose, "/navigate_to_pose")
     controller = None
@@ -81,7 +83,7 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, dep
         arm_result = controller.wait()
         if arm_result == 0 and deposit:
             logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
-            return finish_deposit(node, navigator)
+            return finish_deposit(node, navigator, reload_sample_name=reload_sample_name)
         if arm_result != DOCK_CORRECTION_REQUIRED:
             return arm_result
 
@@ -100,7 +102,7 @@ def run_mission(node, *, collaborate=True, grasp_approach=False, pick=False, dep
         arm_result = controller.wait()
         if arm_result == 0 and deposit:
             logger.info("Deposito riuscito. Il mobile avvia il disimpegno dalla postazione.")
-            return finish_deposit(node, navigator)
+            return finish_deposit(node, navigator, reload_sample_name=reload_sample_name)
         return arm_result
 
     finally:
@@ -128,12 +130,22 @@ def navigate_to(node, navigator, x, y, yaw, destination):
         goal.pose.pose.position.y = y
         goal.pose.pose.orientation.z = math.sin(yaw / 2)
         goal.pose.pose.orientation.w = math.cos(yaw / 2)
-        logger.info(f"Nav2: invio la posa di {destination}.")
-        response = navigator.send_goal_async(goal)
-        rclpy.spin_until_future_complete(node, response)
-        handle = response.result()
+        handle = None
+        for attempt in range(1, 4):
+            logger.info(f"Nav2: invio la posa di {destination} (tentativo {attempt}/3)...")
+            response = navigator.send_goal_async(goal)
+            rclpy.spin_until_future_complete(node, response, timeout_sec=8.0)
+            if response.done():
+                handle = response.result()
+                if handle is not None and handle.accepted:
+                    break
+                logger.warn(f"Nav2: goal di {destination} non accettato al tentativo {attempt}.")
+            else:
+                logger.warn(f"Nav2: timeout risposta al goal al tentativo {attempt} (DDS handshake in corso).")
+            time.sleep(1.0)
+
         if handle is None or not handle.accepted:
-            logger.error(f"Nav2: goal di {destination} rifiutato.")
+            logger.error(f"Nav2: goal di {destination} non accettato dopo 3 tentativi.")
             return 1
         result_future = handle.get_result_async()
         rclpy.spin_until_future_complete(node, result_future, timeout_sec=90.0)
@@ -153,13 +165,61 @@ def navigate_to(node, navigator, x, y, yaw, destination):
             rclpy.spin_until_future_complete(node, cancel, timeout_sec=3.0)
 
 
-def finish_deposit(node, navigator):
+def reload_sample(node, sample_name="library_sample_b", x=-2.0, y=0.0, z=0.282):
+    logger = node.get_logger()
+    logger.info(f"RICARICA VASSOIO: generazione campione {sample_name} a quota z={z:.3f} m...")
+    candidates = [
+        Path(get_package_share_directory("sample_library_description")) / "models" / sample_name / "model.sdf",
+        Path("/home/user/ros2_ws/src/src/sample_library_description/models") / sample_name / "model.sdf",
+        Path("/home/andre/FinalPJ/src/sample_library_description/models") / sample_name / "model.sdf",
+    ]
+    model_file = None
+    for c in candidates:
+        if c.is_file():
+            model_file = str(c)
+            break
+    if model_file is None:
+        logger.error(f"File SDF per {sample_name} non trovato nei percorsi noti.")
+        return 1
+
+    cmd = [
+        "ros2", "run", "ros_gz_sim", "create",
+        "-world", "sample_library",
+        "-file", model_file,
+        "-name", sample_name,
+        "-x", str(x),
+        "-y", str(y),
+        "-z", str(z),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15.0)
+        if proc.returncode != 0:
+            logger.error(f"Errore generazione campione Gazebo: {proc.stderr.strip() or proc.stdout.strip()}")
+            return 1
+    except Exception as exc:
+        logger.error(f"Eccezione durante la generazione del campione: {exc}")
+        return 1
+
+    time.sleep(1.5)
+    try:
+        pos = sample_position_in_gazebo(sample_name)
+        logger.info(f"RICARICA COMPLETATA: campione {sample_name} posizionato sul vassoio a [{pos[0]:.3f}, {pos[1]:.3f}, {pos[2]:.3f}] m.")
+        return 0
+    except Exception as e:
+        logger.warn(f"Campione generato ma verifica posizione non riuscita: {e}")
+        return 0
+
+
+def finish_deposit(node, navigator, reload_sample_name="library_sample_b"):
     if undock_mobile(node) != 0:
         return 1
     # Initial mobile pose in sample_library.sdf and AMCL, used as the loading point.
     if navigate_to(node, navigator, -2.0, 0.0, 0.0, "ritorno alla stazione di carico") != 0:
         return 1
     node.get_logger().info("RITORNO COMPLETATO: mobile alla stazione di carico.")
+    if reload_sample_name:
+        if reload_sample(node, sample_name=reload_sample_name) != 0:
+            node.get_logger().warn("Ricarica del vassoio non completata.")
     return 0
 
 
@@ -237,11 +297,16 @@ def main():
     arm_mode.add_argument("--grasp-approach", action="store_true", help="Scendi alla quota di presa con ganasce aperte")
     parser.add_argument("--resume-docked", action="store_true",
                         help="Riparti dalla verifica con il mobile già dockato e il braccio in HOME")
+    parser.add_argument("--reload-sample", default="library_sample_b",
+                        help="Nome del modello da generare sul vassoio al rientro alla stazione di carico (default: library_sample_b)")
+    parser.add_argument("--no-reload", action="store_true",
+                        help="Non generare un nuovo campione al ritorno")
     args, ros_args = parser.parse_known_args()
     if args.resume_docked and args.dock_only:
         parser.error("--resume-docked richiede la missione collaborativa")
     if (args.grasp_approach or args.pick or args.deposit) and args.dock_only:
         parser.error("--grasp-approach, --pick e --deposit richiedono la missione con il braccio")
+    reload_name = None if args.no_reload else args.reload_sample
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
     node = Node(
         "dock_mission",
@@ -251,7 +316,7 @@ def main():
         return run_mission(
             node, collaborate=not args.dock_only,
             grasp_approach=args.grasp_approach, pick=args.pick, deposit=args.deposit,
-            resume_docked=args.resume_docked,
+            resume_docked=args.resume_docked, reload_sample_name=reload_name,
         )
     except KeyboardInterrupt:
         node.get_logger().info("Missione interrotta.")

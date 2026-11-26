@@ -1,6 +1,6 @@
 # Robotic Sample Library
 
-A mobile robot delivers a sample to a workbench in Gazebo. An overhead camera locates it, and a fixed UR5e picks it up and deposits it in storage. The mobile then returns to the loading point using Nav2 and a saved LiDAR SLAM map. The project uses ROS 2 Humble and Ignition Gazebo Fortress.
+A mobile robot delivers samples to a workbench in Gazebo. An overhead camera locates and classifies each sample by color, and a fixed UR5e picks it up, sorts it into the matching storage compartment (magenta into compartment A, yellow into compartment B), and returns directly to HOME. The mobile then reverses out, returns to the loading point using Nav2 and a saved LiDAR SLAM map, and automatically reloads the next sample for a second cycle. The project uses ROS 2 Humble and Ignition Gazebo Fortress.
 
 ## 1. Start Docker
 
@@ -40,7 +40,7 @@ cd ~/Desktop
 bash docker_connect.sh cw1_cont
 ```
 
-In that container terminal:
+In that container terminal, run the first cycle (magenta sample -> green compartment A):
 
 ```bash
 cd ~/ros2_ws/src
@@ -48,9 +48,17 @@ source install/setup.bash
 ros2 run sample_library_bringup dock_mission.py --deposit
 ```
 
-Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e picks up the sample, deposits it in the storage compartment and retreats above the tray. The mobile then reverses 70 cm and returns with Nav2 to its starting pose, used as the loading point. The mission ends with `RITORNO COMPLETATO`.
+Watch the mobile approach the bench. The arm checks its parked pose and can ask the mobile to adjust. Once the mobile is in position, the UR5e picks up the magenta sample, deposits it in the green storage compartment (`sample_storage`), and retreats directly to HOME. The mobile then reverses 70 cm, returns with Nav2 to the loading point (`RITORNO COMPLETATO`), and automatically spawns a yellow sample (`library_sample_b`) on the tray.
 
-To run the demo again, stop the launch with **Ctrl+C**, start Gazebo again with the same launch command, then rerun the mission.
+Without restarting Gazebo, run the second cycle (yellow sample -> blue compartment B):
+
+```bash
+ros2 run sample_library_bringup dock_mission.py --deposit --no-reload
+```
+
+The overhead camera detects and classifies the yellow sample, the UR5e sorts it into the blue storage compartment (`sample_storage_b`) and returns to HOME, and the mobile returns to the loading point.
+
+To restart the full two-sample demo from scratch, stop the launch with **Ctrl+C**, start Gazebo again with the same launch command, then rerun the missions.
 
 ## 4. Map the environment with SLAM
 

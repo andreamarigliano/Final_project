@@ -137,6 +137,7 @@ def generate_launch_description():
             'set_initial_pose': True,
             'initial_pose.x': -2.0,
             'initial_pose.y': 0.0,
+            'initial_pose.z': 0.0,
             'initial_pose.yaw': 0.0,
         }],
         output='screen',

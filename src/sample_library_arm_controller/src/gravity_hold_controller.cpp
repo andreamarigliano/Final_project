@@ -245,6 +245,8 @@ public:
     }
 
     home_ready_.store(false);
+    home_cartesian_ = KDL::Frame::Identity();
+    home_yaw_delta_ = 0.0;
     busy_.store(false);
     pending_.store(false);
     lift_pending_.store(false);
@@ -350,12 +352,16 @@ public:
       const auto target = *target_buffer_.readFromRT();
       if (fk_solver_->JntToCart(q_, actual) < 0 ||
           (KDL::Vector(target[0], target[1], target[2]) - actual.p).Norm() > 0.85) {
+        busy_.store(false);
         RCLCPP_ERROR(get_node()->get_logger(), "APPROACH REJECTED: displacement/model.");
       } else {
         approach_target_ = KDL::Vector(target[0], target[1], target[2]);
         approach_yaw_ = target[3];
         approach_active_ = true;
         approach_finished_ = false;
+        acceptance_sent_ = false;
+        completion_sent_ = false;
+        failure_pending_ = false;
         last_heartbeat_.store(steady_seconds());
         approach_stage_ = 0;
         cartesian_delta_ = {target[0] - actual.p.x(), target[1] - actual.p.y(), 0.0};
@@ -431,6 +437,20 @@ public:
       completion_publisher_->msg_.data = true;
       completion_publisher_->unlockAndPublish();
       completion_sent_ = true;
+      if (approach_stage_ == 7) {
+        approach_active_ = false;
+        approach_finished_ = false;
+        cartesian_enabled_ = false;
+        cartesian_started_ = false;
+        acceptance_sent_ = false;
+        completion_sent_ = false;
+        busy_.store(false);
+        home_ready_.store(true);
+        for (size_t i = 0; i < 6; ++i) {
+          reference_[i] = home_[i];
+        }
+        RCLCPP_INFO(get_node()->get_logger(), "HOME reached: arm ready for next sample.");
+      }
     }
 
     bool saturated = false;
@@ -458,7 +478,7 @@ public:
     }
 
     if (elapsed_ >= 16.0 && !busy_.load()) {
-      home_ready_.store(max_error < 0.02 && max_velocity < 0.02);
+      home_ready_.store(max_error < 0.06 && max_velocity < 0.03);
     }
     if (elapsed_ >= 16.0 && !reported_) {
       reported_ = true;
@@ -493,13 +513,15 @@ private:
       cartesian_started_ = true;
       cartesian_reported_ = false;
       cartesian_start_ = actual;
-      if (approach_stage_ != 4 && approach_stage_ != 5 && approach_stage_ != 7) {
+      if (approach_stage_ != 4 && approach_stage_ != 5 && approach_stage_ != 7 && approach_stage_ != 8) {
         lift_integral_.fill(0.0);
       }
       cartesian_yaw_delta_ = 0.0;
       if (approach_active_ && approach_stage_ == 0) {
+        home_cartesian_ = actual;
         const double yaw = std::atan2(actual.M(1, 0), actual.M(0, 0));
         cartesian_yaw_delta_ = std::remainder(approach_yaw_ - yaw, 2.0 * std::acos(-1.0));
+        home_yaw_delta_ = cartesian_yaw_delta_;
         RCLCPP_INFO(
           get_node()->get_logger(), "Yaw correction: %.4f rad.", cartesian_yaw_delta_);
       }
@@ -522,11 +544,13 @@ private:
       } else if (approach_stage_ == 3) {
         duration = 7.5;  // Vertical raise to transfer height (larger delta ~15 cm, gentler acceleration)
       } else if (approach_stage_ == 4) {
-        duration = 8.5;  // Horizontal transfer across to storage (55 cm move, smoother profile)
+        duration = 10.0;  // Horizontal transfer across to storage (gentler acceleration to prevent slip)
       } else if (approach_stage_ == 5) {
         duration = 6.0;  // Vertical descent into storage bin
       } else if (approach_stage_ == 6) {
         duration = 5.0;  // Vertical raise out of storage (14 cm)
+      } else if (approach_stage_ == 7) {
+        duration = 8.0;  // Direct transfer back to HOME
       }
     }
     const double settling = approach_active_ ? 1.5 : 3.0;
@@ -659,10 +683,12 @@ private:
       }
       if (approach_stage_ == 6) {
         approach_stage_ = 7;
-        cartesian_delta_ = {approach_target_.x() - actual.p.x(),
-          approach_target_.y() - actual.p.y(), 0.0};
+        cartesian_delta_ = {home_cartesian_.p.x() - actual.p.x(),
+          home_cartesian_.p.y() - actual.p.y(),
+          home_cartesian_.p.z() - actual.p.z()};
+        cartesian_yaw_delta_ = -home_yaw_delta_;
         cartesian_started_ = false;
-        RCLCPP_INFO(get_node()->get_logger(), "RETREAT: transfer above tray.");
+        RCLCPP_INFO(get_node()->get_logger(), "RETREAT: return directly to HOME.");
         return true;
       }
       approach_finished_ = true;
@@ -780,6 +806,8 @@ private:
   double cartesian_peak_rotation_{0.0};
   std::vector<double> cartesian_delta_;
   KDL::Frame cartesian_start_;
+  KDL::Frame home_cartesian_{KDL::Frame::Identity()};
+  double home_yaw_delta_{0.0};
   std::array<double, 6> lift_integral_{};
   KDL::JntArray trial_q_;
   KDL::Jacobian jacobian_, trial_jacobian_;

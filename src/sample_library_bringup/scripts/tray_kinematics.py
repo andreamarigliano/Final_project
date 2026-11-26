@@ -105,10 +105,12 @@ def obstacles(world_path, *, include_storage=False):
     root = ET.parse(world_path).getroot()
     names = ['workbench', 'ur5e_pedestal']
     if include_storage:
-        names.append('sample_storage')
+        names.extend(['sample_storage', 'sample_storage_b'])
     result = []
     for name in names:
         model = root.find(f"./world/model[@name='{name}']")
+        if model is None:
+            continue
         link = model.find('link')
         for collision in link.findall('collision'):
             pose = sdf_pose(model) @ sdf_pose(link) @ sdf_pose(collision)

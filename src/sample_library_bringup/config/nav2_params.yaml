@@ -188,6 +188,7 @@ local_costmap:
       global_frame: library_mobile/odom
       robot_base_frame: library_mobile/base_link
       use_sim_time: True
+      transform_tolerance: 0.5
       rolling_window: true
       width: 3
       height: 3
@@ -231,6 +232,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: library_mobile/base_link
       use_sim_time: True
+      transform_tolerance: 0.5
       robot_radius: 0.22
       resolution: 0.05
       track_unknown_space: true

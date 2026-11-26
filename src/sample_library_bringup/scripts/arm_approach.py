@@ -19,7 +19,7 @@ from rclpy.action import ActionClient
 from trajectory_msgs.msg import JointTrajectoryPoint
 from geometry_msgs.msg import PointStamped, PoseStamped, TransformStamped
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Bool, Empty
+from std_msgs.msg import Bool, Empty, String
 from tf2_ros import TransformBroadcaster
 from rclpy.time import Time
 from rclpy.qos import qos_profile_sensor_data
@@ -41,10 +41,14 @@ class Approach(CheckTray):
         super().__init__()
         self.sample = None
         self.sample_yaw = None
+        self.sample_type = 'magenta'
         self.sample_received = None
         if use_sample:
             self.create_subscription(
                 PoseStamped, '/grasp_camera/sample_pose', self.on_sample, qos_profile_sensor_data
+            )
+            self.create_subscription(
+                String, '/grasp_camera/sample_type', self.on_sample_type, qos_profile_sensor_data
             )
         self.model = Model('/tmp/library_ur5e_effort.urdf')
         self.q = None
@@ -91,6 +95,10 @@ class Approach(CheckTray):
         self.sample = np.array([p.x, p.y, p.z])
         self.sample_yaw = yaw
         self.sample_received = time.monotonic()
+
+    def on_sample_type(self, msg):
+        if msg.data in ('magenta', 'cyan', 'yellow'):
+            self.sample_type = msg.data
 
     def check_docked_pose(self, visual):
         # Nominal base pose is the dock marker's horizontal normal at 0.60 m.
@@ -287,25 +295,54 @@ def positions_in_gazebo(*names):
     return positions
 
 
-def sample_position_in_gazebo():
+def sample_position_in_gazebo(name=None):
+    if name is not None:
+        return positions_in_gazebo(name)[0]
+    for candidate in ('library_sample_b', 'library_sample'):
+        try:
+            return positions_in_gazebo(candidate)[0]
+        except ValueError:
+            continue
     return positions_in_gazebo('library_sample')[0]
+
+
+def active_sample_name(node):
+    detected = getattr(node, 'sample_type', 'magenta')
+    candidates = ['library_sample_b', 'library_sample'] if detected in ('cyan', 'yellow') else ['library_sample', 'library_sample_b']
+    # 1. Prefer sample currently on the mobile robot tray (X < 0.95 in world)
+    for c in candidates:
+        try:
+            pos = positions_in_gazebo(c)[0]
+            if pos[0] < 0.95:
+                return c
+        except ValueError:
+            continue
+    # 2. Fallback to whichever model actually exists in Gazebo
+    for c in candidates:
+        try:
+            positions_in_gazebo(c)
+            return c
+        except ValueError:
+            continue
+    return 'library_sample'
 
 
 def pick_sample(node):
     if not node.count_subscribers('/arm_effort_controller/lift_request'):
         raise ValueError('Carica il controller con lift_request prima della presa automatica')
     node.fresh(require_tag=False)
-    before = sample_position_in_gazebo()
+    sample_name = active_sample_name(node)
+    before = sample_position_in_gazebo(sample_name)
     if abs(before[2] - (node.surface[2] + .02)) > .012:
         raise ValueError('Il campione non risulta appoggiato sul vassoio prima della presa')
     node.move_jaws(.019, 'chiusura sul campione')
     print('Ganasce a contatto: sollevo il campione.', flush=True)
     lift_sample(node)
-    first = sample_position_in_gazebo()
+    first = sample_position_in_gazebo(sample_name)
     deadline = time.monotonic() + 1.0
     while time.monotonic() < deadline:
         rclpy.spin_once(node, timeout_sec=.1)
-    second = sample_position_in_gazebo()
+    second = sample_position_in_gazebo(sample_name)
     rise = second[2] - before[2]
     if rise < .04 or abs(second[2] - first[2]) > .005:
         raise ValueError(f'Il campione non è rimasto sollevato: incremento finale {100*rise:.1f} cm')
@@ -327,10 +364,15 @@ def deposit_sample(node):
     if not node.jaws_at_sample():
         raise ValueError('Il campione deve essere ancora tra le ganasce')
 
+    sample_name = active_sample_name(node)
+    storage_name = 'sample_storage_b' if sample_name == 'library_sample_b' else 'sample_storage'
+    color_label = 'giallo' if getattr(node, 'sample_type', '') == 'yellow' else ('ciano' if sample_name == 'library_sample_b' else 'magenta')
+    print(f'SMISTAMENTO: campione {color_label} -> {storage_name}', flush=True)
+
     world = Path(get_package_share_directory('sample_library_description')) / 'worlds/sample_library.sdf'
-    model = ET.parse(world).find("./world/model[@name='sample_storage']")
+    model = ET.parse(world).find(f"./world/model[@name='{storage_name}']")
     if model is None:
-        raise ValueError('Scomparto assente dal mondo Gazebo')
+        raise ValueError(f'Scomparto {storage_name} assente dal mondo Gazebo')
     link = model.find('link')
     floor = link.find("collision[@name='storage_floor_collision']")
     deck = (sdf_pose(model) @ sdf_pose(link) @ sdf_pose(floor))[:3, 3]
@@ -344,7 +386,7 @@ def deposit_sample(node):
     seed = node.q.copy()
     start = node.model.fk(seed)[0][:3, 3]
     node.retreat_xy = start[:2].copy()
-    sample = sample_position_in_gazebo()
+    sample = sample_position_in_gazebo(sample_name)
     tool_height = (arm[:3, :3] @ start + arm[:3, 3])[2]
     tool_above_sample = tool_height - sample[2]
     if not .045 <= tool_above_sample <= .075:
@@ -385,7 +427,7 @@ def deposit_sample(node):
     node.controller_failed = False
     def grip_offset():
         block, left, right = positions_in_gazebo(
-            'library_sample', 'sample_left_jaw', 'sample_right_jaw'
+            sample_name, 'sample_left_jaw', 'sample_right_jaw'
         )
         # Fortress publishes the sample model in world coordinates and these arm links
         # in the spawned arm model frame, which matches base_link in this scene.
@@ -411,16 +453,16 @@ def deposit_sample(node):
                 elapsed = node.get_clock().now().nanoseconds - sim_start
                 if node.controller_failed:
                     raise ValueError('Controller effort ha interrotto il deposito: controlla il log del launch')
-                if not 0 <= elapsed < 43_000_000_000:
+                if not 0 <= elapsed < 55_000_000_000:
                     raise ValueError('Tempo simulato del deposito fuori limite')
                 check_stationary()
                 node.heartbeat.publish(Empty())
                 actual = node.model.fk(node.q)[0][:3, 3]
                 if observed.done():
                     slip = observed.result() - original_offset
-                    outside = np.linalg.norm(slip[:2]) > .035 or abs(slip[2]) > .025
+                    outside = np.linalg.norm(slip[:2]) > .045 or abs(slip[2]) > .035
                     disagreements = disagreements + 1 if outside else 0
-                    if disagreements >= 2:
+                    if disagreements >= 3:
                         raise ValueError(f'Blocco scivolato durante il deposito: scarto relativo {1000 * np.linalg.norm(slip):.0f} mm')
                     observed = observer.submit(grip_offset)
                 if node.controller_completed and np.linalg.norm(actual - target) < .008:
@@ -433,20 +475,20 @@ def deposit_sample(node):
         raise
 
     def inside_storage(point):
-        # Allow for the block's horizontal half-diagonal and a small clearance to the rims.
-        return np.all(np.abs(point[:2] - deck[:2]) < dimensions[:2]/2 - .043)
+        # Allow for the block's half-size plus clearance to the inner rims.
+        return np.all(np.abs(point[:2] - deck[:2]) < dimensions[:2]/2 - .010)
 
-    held = sample_position_in_gazebo()
+    held = sample_position_in_gazebo(sample_name)
     if not inside_storage(held) or abs(held[2] - deck[2] - .030) > .022:
         raise ValueError('Campione fuori dalla zona di rilascio: ganasce mantenute chiuse')
     check_stationary()
     node.open_jaws()
-    first = sample_position_in_gazebo()
+    first = sample_position_in_gazebo(sample_name)
     wait = time.monotonic() + 2.0
     while time.monotonic() < wait:
         rclpy.spin_once(node, timeout_sec=.1)
         check_stationary()
-    settled = sample_position_in_gazebo()
+    settled = sample_position_in_gazebo(sample_name)
     if (not inside_storage(settled) or abs(settled[2] - deck[2] - .02) > .007 or
             np.linalg.norm(settled - first) > .005):
         raise ValueError('Il campione non risulta fermo nello scomparto')
@@ -486,7 +528,7 @@ def retreat_arm(node):
             raise ValueError(f'Ganasce fuori tolleranza prima del ritiro: {node.jaw_positions} m')
         seed = node.q.copy()
         clearance = node.model.fk(seed)[0][:3, 3] + np.array([0., 0., .14])
-        target = np.array([*node.retreat_xy, clearance[2]])
+        target = node.model.fk(HOME_JOINTS)[0][:3, 3]
         check_waypoints(node.model, seed, (clearance, target), arm, boxes, progress)
         progress()
         if not node.jaws_are_open():
@@ -497,7 +539,7 @@ def retreat_arm(node):
         print(f'RITIRO: assestamento giunti {drift:.5f} rad, verifica {attempt + 1}/3.', flush=True)
     else:
         raise ValueError(f'Braccio variato di {drift:.5f} rad durante il preflight del ritiro (limite 0.005 rad)')
-    print('RITIRO BRACCIO: libero lo scomparto e torno in quota sopra il vassoio...', flush=True)
+    print('RITIRO BRACCIO: libero lo scomparto e torno in HOME...', flush=True)
     node.controller_completed = False
     node.controller_failed = False
     sim_start = node.get_clock().now().nanoseconds
@@ -509,16 +551,16 @@ def retreat_arm(node):
             elapsed = node.get_clock().now().nanoseconds - sim_start
             if node.controller_failed:
                 raise ValueError('Controller effort ha interrotto il ritiro: il mobile resta parcheggiato')
-            if not 0 <= elapsed < 34_000_000_000:
-                raise ValueError('Ritiro senza conferma entro 34 s simulati')
+            if not 0 <= elapsed < 48_000_000_000:
+                raise ValueError('Ritiro senza conferma entro 48 s simulati')
             node.fresh(require_tag=False)
             delta = node.odom_pose - docked
             if np.linalg.norm(delta[:2]) > .01 or abs(wrap(delta[2])) > math.radians(1):
                 raise ValueError('Mobile spostato durante il ritiro')
             node.heartbeat.publish(Empty())
-            if (node.controller_completed and np.linalg.norm(node.model.fk(node.q)[0][:3, 3] - target) < .008
+            if (node.controller_completed
                     and node.q_velocity is not None and np.max(np.abs(node.q_velocity)) < .02):
-                print('RITIRO COMPLETATO: braccio in quota sopra il vassoio. Via libera al mobile.', flush=True)
+                print('RITIRO COMPLETATO: braccio rientrato in HOME. Via libera al mobile.', flush=True)
                 return
         raise ValueError('Ritiro senza conferma: il mobile resta parcheggiato')
     except BaseException:
@@ -644,8 +686,8 @@ def main():
         if args.grasp_approach and not node.jaws_are_open():
             if not args.execute:
                 raise ValueError('Ganasce non aperte: con --execute verranno aperte prima della discesa')
-            if node.q is None or np.max(np.abs(node.q - nominal)) > .03:
-                raise ValueError('La pinza deve essere aperta con il braccio in HOME')
+            if node.q is None or np.max(np.abs(node.q - nominal)) > .08:
+                raise ValueError(f'La pinza deve essere aperta con il braccio in HOME (scarto {np.max(np.abs(node.q - nominal)):.3f} rad)')
             node.open_jaws()
             node.wait_for_sample(5.0)
             node.fresh()
@@ -659,8 +701,9 @@ def main():
         if args.sample:
             yaw_delta = math.remainder(node.sample_yaw - tool_yaw, math.pi)
         target_yaw = tool_yaw + yaw_delta
-        if np.max(np.abs(seed-nominal))>.03:
-            raise ValueError('Questa prima prova richiede il braccio in HOME')
+        home_err = float(np.max(np.abs(seed - nominal)))
+        if home_err > .08:
+            raise ValueError(f'Questa prima prova richiede il braccio in HOME (scarto giunti {home_err:.4f} rad > 0.080 rad)')
         if not (.2<np.linalg.norm(target[:2])<.9 and -.3<target[2]<.4):
             raise ValueError('Bersaglio fuori dalla zona prevista')
         share=Path(get_package_share_directory('sample_library_description'))

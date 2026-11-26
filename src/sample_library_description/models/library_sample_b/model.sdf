@@ -1,0 +1,28 @@
+<?xml version="1.0" ?>
+<sdf version="1.7">
+  <model name="library_sample_b">
+    <link name="sample">
+      <inertial>
+        <mass>0.04</mass>
+        <inertia>
+          <ixx>0.0000106667</ixx>
+          <iyy>0.0000173333</iyy>
+          <izz>0.0000173333</izz>
+        </inertia>
+      </inertial>
+      <collision name="sample_collision">
+        <geometry><box><size>0.06 0.04 0.04</size></box></geometry>
+        <surface>
+          <friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction>
+        </surface>
+      </collision>
+      <visual name="sample_visual">
+        <geometry><box><size>0.06 0.04 0.04</size></box></geometry>
+        <material>
+          <ambient>0.95 0.85 0.05 1</ambient>
+          <diffuse>0.98 0.90 0.05 1</diffuse>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>
